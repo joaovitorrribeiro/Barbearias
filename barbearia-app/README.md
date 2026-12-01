@@ -72,7 +72,13 @@ Os nomes de menus do Supabase, GitHub e Cloudflare podem mudar um pouco com o te
 
 O site fica no **Cloudflare Pages** (o plano gratuito permite uso comercial), com o anti-robô **Turnstile** da própria Cloudflare. Sugestão de endereço: um subdomínio por barbearia no seu domínio, por exemplo `rolliandenis.seudominio.com.br`; assim o mesmo domínio serve para os próximos clientes.
 
-### 4.1 Domínio na Cloudflare (uma vez só, vale para todas as barbearias)
+### 4.1 Domínio (escolha um dos caminhos)
+
+**Caminho simples (recomendado para subdomínio): o domínio continua no registro.br.**
+Nada a fazer agora: depois do 4.3, crie no registro.br um registro **CNAME** apontando o subdomínio para o site (detalhes no 4.3, item 4). Não troca servidores DNS nem mexe no resto do domínio.
+
+**Caminho completo: domínio inteiro na Cloudflare** (necessário só para usar o domínio sem subdomínio, ex.: `seudominio.com.br`).
+Se o painel da Cloudflare travar nessa parte, desligue o tradutor automático do Chrome e bloqueadores de anúncio, ou use outro navegador.
 1. Crie uma conta em **dash.cloudflare.com** → **Add a domain** (ou **Onboard a domain**) → digite `seudominio.com.br` → plano **Free**.
 2. A Cloudflare mostra **dois servidores DNS** (algo como `ana.ns.cloudflare.com`). No site onde o domínio foi registrado (para `.com.br`, o **registro.br** → seu domínio → **DNS** → **Alterar servidores DNS**), troque os servidores pelos da Cloudflare.
 3. Espere o e-mail "domínio ativo" (de minutos a algumas horas). Se um dia usar e-mail com esse domínio, os registros MX são criados na Cloudflare, em **DNS → Records**.
@@ -88,7 +94,9 @@ O código já está no GitHub. A pasta `barbearia-app/` tem `site/` (as telas) e
    - Build output directory: **`site`**
    - Root directory (em *Advanced*): **`barbearia-app`**
 3. **Save and Deploy**. Em um minuto sai um endereço `https://NOME.pages.dev`.
-4. No projeto → **Custom domains** → **Set up a custom domain** → `rolliandenis.seudominio.com.br`. Com o domínio na Cloudflare, o DNS e o certificado são criados sozinhos.
+4. No projeto → **Custom domains** → **Set up a custom domain** → `rolliandenis.seudominio.com.br`.
+   - Domínio no registro.br (caminho simples): a Cloudflare pede um **CNAME**. No registro.br → seu domínio → **DNS** → **Editar zona** (se pedir, ative o "modo avançado" / DNS do Registro.br) → **Nova entrada**: tipo **CNAME**, nome **`rolliandenis`**, dados **`NOME.pages.dev`** → salvar. Em alguns minutos a Cloudflare valida e cria o certificado (cadeado) sozinha.
+   - Domínio inteiro na Cloudflare (caminho completo): o DNS e o certificado são criados sozinhos.
    - Cliente: `https://rolliandenis.seudominio.com.br`
    - Barbeiro: `https://rolliandenis.seudominio.com.br/barbeiro` (a Gestão fica no menu do topo)
    - O Cloudflare Pages tira o `.html` dos endereços sozinho (`/barbeiro.html` vira `/barbeiro`); os links antigos continuam funcionando.
