@@ -1,0 +1,35 @@
+# Cabeçalhos de segurança do Cloudflare Pages (substitui o vercel.json).
+# Scripts: só do próprio site e do anti-robô da Cloudflare (Turnstile).
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Strict-Transport-Security: max-age=31536000
+
+# Arquivos que mudam a cada atualização do app: o navegador sempre confere se há versão nova
+/config.js
+  Cache-Control: no-cache
+/comum.js
+  Cache-Control: no-cache
+/cliente.js
+  Cache-Control: no-cache
+/barbeiro.js
+  Cache-Control: no-cache
+/meu-horario.js
+  Cache-Control: no-cache
+/meus-horarios.js
+  Cache-Control: no-cache
+/admin.js
+  Cache-Control: no-cache
+/gestao.js
+  Cache-Control: no-cache
+/ajustes.js
+  Cache-Control: no-cache
+/nova-senha.js
+  Cache-Control: no-cache
+/styles.css
+  Cache-Control: no-cache
+/marca/*
+  Cache-Control: no-cache

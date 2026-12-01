@@ -9,12 +9,14 @@ const SUPA_JS = fs.readFileSync(__dirname + "/../../site/supabase.js");
 const DIA = process.argv[2]; // terça da semana que vem (YYYY-MM-DD)
 const SHOTS = process.argv[3];
 const res = [];
+const TURNSTILE = !!process.env.SHIM_TURNSTILE_SITE;
+const PROXY = TURNSTILE && (process.env.HTTPS_PROXY || process.env.https_proxy);
 const ok = (nome, cond, det = "") => { res.push(!!cond); console.log((cond ? "PASSOU " : "FALHOU ") + nome + (det ? ` → ${det}` : "")); };
 const sql = (q) => execFileSync("psql", ["-h", "/var/tmp/pgtest", "-p", "5499", "-U", "postgres", "-X", "-q", "-At", "-c", q], { encoding: "utf8" }).trim();
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function contexto(b, opts = {}) {
-  const c = await b.newContext({ viewport: { width: opts.w || 390, height: opts.h || 844 }, isMobile: opts.w ? opts.w < 800 : true, hasTouch: true,
+  const c = await b.newContext({ ignoreHTTPSErrors: !!PROXY, viewport: { width: opts.w || 390, height: opts.h || 844 }, isMobile: opts.w ? opts.w < 800 : true, hasTouch: true,
     colorScheme: opts.escuro ? "dark" : "light", extraHTTPHeaders: { "x-teste-ip": opts.ip || "200.1.1." + Math.floor(Math.random() * 250) } });
   await c.route("https://cdn.jsdelivr.net/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", body: SUPA_JS }));
   await c.route("https://fonts.googleapis.com/**", (r) => r.fulfill({ status: 200, contentType: "text/css", body: "" }));
@@ -44,7 +46,8 @@ async function escolher(pg, servico, hora) {
 async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fill("#tel", ""); await pg.type("#tel", tel); }
 
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch(PROXY ? { proxy: { server: PROXY, bypass: "127.0.0.1,localhost" } } : {});
+  if (TURNSTILE) { await antiRobo(b); return fim(b); }
 
   console.log("===== CLIENTE =====");
   let c = await contexto(b); let pg = await pagina(c);
@@ -177,8 +180,42 @@ async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fil
     await c.close();
   }
 
+  return fim(b);
+})().catch((e) => { console.error("ERRO NO TESTE:", e.message); process.exit(2); });
+
+async function antiRobo(b) {
+  console.log("===== ANTI-ROBÔ (Turnstile real, chaves de teste da Cloudflare) =====");
+  sql("update config set exigir_verificacao = true");
+  const c = await contexto(b, { ip: "189.55.44.33" }); const pg = await pagina(c);
+  await pg.goto(B + "index.html"); await pg.waitForSelector(".servico");
+  const direto = await pg.evaluate(async (d) => { const r = await sb.rpc("criar_agendamento", { p_servico: 1, p_dia: d, p_hora: "15:00", p_nome: "Robo", p_tel: "37900001111" }); return r.error ? r.error.message : "AGENDOU"; }, DIA);
+  ok("robô chamando o banco direto pela chave pública é recusado", /VERIFICACAO_NECESSARIA/.test(direto), direto);
+  // (token inventado: com a chave secreta de TESTE a Cloudflare aprova qualquer token; isso é testado em testes/api/)
+  await pg.waitForFunction(() => document.querySelector(".anti-robo input[name=cf-turnstile-response]")?.value, null, { timeout: 20000 }).catch(() => {});
+  ok("widget do Turnstile carrega e gera o token sozinho", !!(await pg.locator(".anti-robo input[name=cf-turnstile-response]").inputValue().catch(() => "")));
+  await escolher(pg, "Corte", "15:00"); await dados(pg, "Cliente Humano", "37977776666");
+  await pg.click("#agendar");
+  await pg.waitForSelector(".titulo-ok", { timeout: 25000 }).catch(() => {});
+  ok("cliente agenda normalmente com o anti-robô ligado", (await pg.locator(".titulo-ok").count()) === 1, (await pg.locator("#erro").textContent()) || "");
+  ok("o limite por IP usou o IP informado pelo Cloudflare", sql(`select count(*) from tentativas_agendamento where ip_hash = encode(sha256(convert_to('189.55.44.33:barbearia', 'UTF8')), 'hex')`) === "1");
+  ok("sem erros de JavaScript nem bloqueios de CSP com o Turnstile", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 300));
+  // segundo agendamento na mesma página (o token é de uso único: precisa gerar outro)
+  await pg.locator("button", { hasText: "Fazer outro agendamento" }).click();
+  await escolher(pg, "Barba", "16:00"); await dados(pg, "Cliente Humano", "37977776666");
+  await pg.waitForTimeout(1500);
+  await pg.click("#agendar"); await pg.waitForSelector(".titulo-ok", { timeout: 25000 }).catch(() => {});
+  ok("segundo agendamento seguido também passa (novo token)", (await pg.locator(".titulo-ok").count()) === 1, (await pg.locator("#erro").textContent()) || "");
+  await c.close();
+  const c2 = await contexto(b, { w: 320, h: 640 }); const p2 = await pagina(c2);
+  await p2.goto(B + "index.html"); await p2.waitForSelector(".servico"); await p2.waitForTimeout(3000);
+  const sw = await p2.evaluate(() => document.documentElement.scrollWidth);
+  ok("sem rolagem lateral em 320px com o Turnstile", sw <= 320, String(sw));
+  await c2.close();
+}
+
+async function fim(b) {
   await b.close();
   const f = res.filter((x) => !x).length;
   console.log(`\nTOTAL: ${res.length - f} passaram, ${f} falharam`);
   process.exit(f ? 1 : 0);
-})().catch((e) => { console.error("ERRO NO TESTE:", e.message); process.exit(2); });
+}

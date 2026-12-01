@@ -111,6 +111,9 @@ const ERROS = {
   DIA_INVALIDO: "Esse dia não está disponível. Escolha outro.",
   NAO_ENCONTRADO: "Não encontramos este agendamento.",
   CODIGO_NECESSARIO: "Confirme seu WhatsApp com o código para continuar.",
+  VERIFICACAO_FALHOU: "Não conseguimos confirmar que é uma pessoa agendando. Atualize a página e tente de novo.",
+  VERIFICACAO_NECESSARIA: "O agendamento pelo site está em manutenção. Fale com a barbearia pelo WhatsApp.",
+  SERVIDOR_NAO_CONFIGURADO: "O agendamento pelo site está em manutenção. Fale com a barbearia pelo WhatsApp.",
   CODIGO_ERRADO: "Código incorreto. Confira a mensagem no seu WhatsApp.",
   CODIGO_BLOQUEADO: "Muitas tentativas erradas. Peça um novo código.",
   CODIGO_EXPIRADO: "Este código venceu. Peça um novo.",
@@ -161,6 +164,59 @@ function msgVaga(d) {
 const linkInstagram = (u) => `https://instagram.com/${encodeURIComponent(String(u || "").replace(/^@/, ""))}`;
 const linkMapa = (info) => info.link_mapa || (info.endereco ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(info.endereco)}` : "");
 const waLink = (numero, texto) => `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+
+// ---------- Anti-robô (Cloudflare Turnstile) ----------
+// Com TURNSTILE_SITE_KEY no config.js, agendar e entrar na fila passam pela função
+// /api/agendar do Cloudflare Pages, que confere o Turnstile antes de falar com o banco.
+// Na maioria das vezes o cliente não vê nada; só em caso suspeito aparece uma caixinha.
+const antiRobo = (() => {
+  const chave = CFG.TURNSTILE_SITE_KEY;
+  if (!chave) return null;
+  let token = null, id = null, carregando = null;
+  const esperando = [];
+  const carregar = () => carregando || (carregando = new Promise((ok, falhou) => {
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true; s.onload = ok; s.onerror = () => { carregando = null; falhou(); };
+    document.head.append(s);
+  }));
+  return {
+    async montar(caixa) {
+      try { await carregar(); } catch (_) { return; }
+      if (id != null) { try { window.turnstile.remove(id); } catch (_) {} }
+      token = null;
+      id = window.turnstile.render(caixa, {
+        sitekey: chave, action: "agendar", language: "pt-br", appearance: "interaction-only",
+        size: caixa.clientWidth && caixa.clientWidth < 300 ? "compact" : "flexible",
+        callback: (t) => { token = t; esperando.splice(0).forEach((f) => f(t)); },
+        "expired-callback": () => { token = null; },
+        "error-callback": () => { token = null; return true; }
+      });
+    },
+    // Devolve um token (espera até 20 s) e já prepara outro para o próximo envio (cada um vale uma vez)
+    async token() {
+      const t = token || await new Promise((ok) => { esperando.push(ok); setTimeout(() => ok(null), 20000); });
+      token = null;
+      if (id != null) { try { window.turnstile.reset(id); } catch (_) {} }
+      return t;
+    }
+  };
+})();
+
+// Agendar e entrar na fila: direto no banco, ou pelo /api/agendar quando o anti-robô está ligado
+async function pedidoProtegido(acao, funcaoRpc, args) {
+  if (!antiRobo) return sb.rpc(funcaoRpc, args);
+  const turnstile = await antiRobo.token();
+  if (!turnstile) return { data: null, error: { message: "VERIFICACAO_FALHOU" } };
+  try {
+    const r = await fetch("/api/agendar", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ acao, ...args, turnstile }) });
+    const j = await r.json().catch(() => null);
+    return r.ok ? { data: j, error: null } : { data: null, error: { message: (j && j.message) || "FALHA" } };
+  } catch (_) {
+    return { data: null, error: { message: "FALHA_REDE" } };
+  }
+}
 
 function guardar(chave, valor) { try { localStorage.setItem(chave, JSON.stringify(valor)); } catch (_) {} }
 function ler(chave, padrao) { try { const v = localStorage.getItem(chave); return v ? JSON.parse(v) : padrao; } catch (_) { return padrao; } }

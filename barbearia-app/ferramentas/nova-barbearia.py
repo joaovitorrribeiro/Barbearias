@@ -141,6 +141,7 @@ def main():
     ap.add_argument("--fecha", default="19:00")
     ap.add_argument("--supabase-url", default="https://SEU-PROJETO.supabase.co")
     ap.add_argument("--supabase-anon", default="COLE-AQUI-A-CHAVE-ANON")
+    ap.add_argument("--turnstile-site", default="", help="Chave do SITE do Cloudflare Turnstile (anti-robô); vazio = desligado")
     ap.add_argument("--assinatura", default="", help='Rodapé discreto. Ex.: "Feito por JVR Soluções"')
     ap.add_argument("--saida", help="Pasta de saída (padrão: ../clientes/<nome>)")
     a = ap.parse_args()
@@ -165,6 +166,8 @@ def main():
         sys.exit(f"A pasta {saida} já existe e não está vazia. Escolha outra com --saida.")
     site = saida / "site"
     shutil.copytree(SITE, site)
+    # Função /api/agendar do Cloudflare Pages (anti-robô): fica ao lado da pasta site/
+    shutil.copytree(RAIZ / "functions", saida / "functions")
     cores = tema(a.cor, a.topo)
 
     # Nome nas telas, títulos e manifestos
@@ -183,6 +186,7 @@ def main():
     t = re.sub(r'complemento: ".*?"', f'complemento: {json.dumps(a.complemento, ensure_ascii=False)}', t, count=1)
     t = re.sub(r'ASSINATURA: \{.*?\}', f'ASSINATURA: {{ texto: {json.dumps(a.assinatura, ensure_ascii=False)}, link: "" }}', t)
     t = re.sub(r'WHATSAPP_BARBEARIA: ".*?"', f'WHATSAPP_BARBEARIA: "{zap}"', t)
+    t = re.sub(r'TURNSTILE_SITE_KEY: ".*?"', f'TURNSTILE_SITE_KEY: {json.dumps(a.turnstile_site.strip())}', t)
     t = t.replace("WHATSAPP_AUTOMATICO: true", "WHATSAPP_AUTOMATICO: false")
     cfg.write_text(t, encoding="utf-8")
 
@@ -227,7 +231,8 @@ def main():
    (pasta supabase/ do projeto original) e depois o inicial.sql desta pasta.
 2. Crie o login do barbeiro (README, etapa 2).
 3. Confira site/config.js: endereço e chave do Supabase.
-4. Publique a pasta site/ na Vercel (README, etapa 4).
+4. Publique no Cloudflare Pages (README, etapa 4): Root directory = esta pasta,
+   Build output directory = site. A pasta functions/ é o anti-robô (/api/agendar).
 5. No app, em Ajustes: serviços e preços, Página da barbearia (mapa, avaliação, "sobre"),
    Retorno/avaliação/fidelidade.
 6. Troque a logo provisória (site/marca/logo.svg, icone.svg e os PNG) quando tiver a definitiva.
@@ -235,7 +240,7 @@ def main():
 Cores geradas (contraste conferido): destaque {cores['brass']}, topo {cores['brand']}.
 """, encoding="utf-8")
     print(f"Pronto: {saida}")
-    print(f"  site/        → publicar na Vercel")
+    print(f"  site/        → publicar no Cloudflare Pages (com a pasta functions/)")
     print(f"  inicial.sql  → rodar no Supabase depois dos 3 arquivos do projeto")
     print(f"  LEIA-ME.txt  → passo a passo desta barbearia")
 

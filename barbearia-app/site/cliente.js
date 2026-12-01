@@ -13,7 +13,7 @@ const st = { info: null, servico: null, prof: null, dia: null, hora: null, envia
 const semAnimacao = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const levarAte = (no) => { if (no) no.scrollIntoView({ behavior: semAnimacao() ? "auto" : "smooth", block: "start" }); };
 let secaoDias, secaoDados, secaoProf;
-let secServicos, secProf, secDias, secHorarios, campoNome, campoTel, armadilha, campoRetorno;
+let secServicos, secProf, secDias, secHorarios, campoNome, campoTel, armadilha, campoRetorno, caixaRobo;
 
 function mostrarErro(texto) { caixaErro.textContent = texto || ""; caixaErro.hidden = !texto; }
 const servicoAtual = () => st.info.servicos.find((s) => s.id === st.servico);
@@ -86,6 +86,7 @@ function montar() {
   campoNome = el("input", { id: "nome", name: "nome", autocomplete: "name", maxlength: "60", placeholder: "Como podemos te chamar?", oninput: atualizarBarra });
   campoTel = el("input", { id: "tel", name: "tel", type: "tel", inputmode: "numeric", autocomplete: "tel-national", placeholder: "(37) 9 9999-9999",
     oninput: (e) => { e.target.value = mascaraTel(e.target.value); atualizarBarra(); } });
+  caixaRobo = el("div", { class: "anti-robo" });
   armadilha = el("input", { class: "armadilha", name: "empresa", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
   // Convite de retorno só com consentimento explícito (LGPD): começa desmarcado
   campoRetorno = el("input", { id: "retorno", type: "checkbox", class: "check" });
@@ -109,11 +110,13 @@ function montar() {
         el("div", { class: "campo" }, el("label", { for: "tel", text: "WhatsApp com DDD" }), campoTel),
         limparSalvo,
         armadilha,
+        caixaRobo,
         st.info.retorno ? el("label", { class: "opcao" }, campoRetorno, "Quero um lembrete no WhatsApp quando estiver na hora de voltar") : null,
         el("p", { class: "nota" }, "Ao agendar, você concorda em receber mensagens sobre este horário no WhatsApp informado. ",
           el("a", { href: "privacidade.html", text: "Como usamos seus dados" }), "."))),
     sobre());
   preencher(app, secoes);
+  if (antiRobo) antiRobo.montar(caixaRobo);
 
   desenharServicos();
   desenharProf();
@@ -208,7 +211,7 @@ function semVaga() {
     const pedir = async (forcar) => {
       const chave = await chaveParaAgendar(forcar);
       if (chave === null) return { cancelou: true };
-      return sb.rpc("entrar_lista_espera", { p_servico: st.servico, p_dia: st.dia, p_nome: campoNome.value,
+      return pedidoProtegido("fila", "entrar_lista_espera", { p_servico: st.servico, p_dia: st.dia, p_nome: campoNome.value,
         p_tel: campoTel.value, p_profissional: st.prof, p_chave: chave ?? null });
     };
     let r = await pedir(false);
@@ -284,7 +287,7 @@ botao.addEventListener("click", async () => {
   const agendar = async (forcar) => {
     const chave = await chaveParaAgendar(forcar);
     if (chave === null) return { cancelou: true };
-    return sb.rpc("criar_agendamento", {
+    return pedidoProtegido("agendar", "criar_agendamento", {
       p_servico: st.servico, p_dia: st.dia, p_hora: st.hora, p_nome: campoNome.value, p_tel: campoTel.value,
       p_profissional: st.prof, p_aceita_retorno: !!(st.info.retorno && campoRetorno.checked), p_chave: chave ?? null
     });

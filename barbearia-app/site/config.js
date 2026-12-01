@@ -13,6 +13,11 @@ window.APP_CONFIG = {
   // true  = a API oficial já envia sozinha: os botões manuais somem.
   WHATSAPP_AUTOMATICO: false,
 
+  // Anti-robô (Cloudflare Turnstile). Chave do SITE (pública), do painel da Cloudflare.
+  // Vazio = desligado (agenda direto no banco, como antes).
+  // Preenchida = agendar passa pela função /api/agendar (README, Etapa 4).
+  TURNSTILE_SITE_KEY: "",
+
   // Identidade do cliente (logo, ícones e cores ficam na pasta marca/)
   MARCA: {
     nome: "Rollian Denis",

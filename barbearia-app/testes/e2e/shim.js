@@ -1,4 +1,4 @@
-// Mini "Supabase" local para testes E2E: serve o site (com os cabeçalhos do vercel.json)
+// Mini "Supabase" + Cloudflare Pages local para testes E2E: serve o site (com os cabeçalhos do _headers e a função /api/agendar)
 // e traduz as chamadas do supabase-js (RPC, tabelas, login) para o Postgres local,
 // executando com o MESMO papel (anon/authenticated) e as mesmas regras de RLS.
 "use strict";
@@ -9,7 +9,15 @@ const PORT = Number(process.argv[3] || 8790);
 const ADMIN = "11111111-1111-1111-1111-111111111111";
 const USERS = { "barbeiro@teste.com": { id: ADMIN, senha: "senha-forte-123" },
                 "intruso@teste.com": { id: "22222222-2222-2222-2222-222222222222", senha: "senha-forte-123" } };
-const vercel = JSON.parse(fs.readFileSync(path.join(SITE, "vercel.json"), "utf8"));
+// Cabeçalhos do Cloudflare Pages (site/_headers): "/caminho" seguido de linhas "  Nome: valor"
+const regrasHeaders = [];
+for (const linha of fs.readFileSync(path.join(SITE, "_headers"), "utf8").split("\n")) {
+  if (!linha.trim() || linha.trim().startsWith("#")) continue;
+  if (!/^\s/.test(linha)) regrasHeaders.push({ re: new RegExp("^" + linha.trim().replace(/[.]/g, "\\.").replace(/\*/g, ".*") + "$"), h: {} });
+  else { const i = linha.indexOf(":"); regrasHeaders[regrasHeaders.length - 1].h[linha.slice(0, i).trim()] = linha.slice(i + 1).trim(); }
+}
+const SECRET = "sb_secret_teste";
+const TURNSTILE_SITE = process.env.SHIM_TURNSTILE_SITE || "";
 const log = [];
 
 const lit = (s) => { const tag = "q" + Math.random().toString(36).slice(2, 8); return `$${tag}$${s}$${tag}$`; };
@@ -29,6 +37,7 @@ function runSQL(role, sub, ip, sql) {
 const b64u = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function jwt(sub, role) { const exp = Math.floor(Date.now() / 1000) + 3600; return `${b64u({ alg: "HS256", typ: "JWT" })}.${b64u({ sub, role, exp, aud: "authenticated", email: "x" })}.assinatura`; }
 function quem(req) {
+  if (req.headers.apikey === SECRET) return { role: "service_role", sub: "" };
   const a = (req.headers.authorization || "").replace(/^Bearer /, "");
   try { const p = JSON.parse(Buffer.from(a.split(".")[1], "base64url").toString()); if (p.role === "authenticated" && p.sub) return { role: "authenticated", sub: p.sub }; } catch (_) {}
   return { role: "anon", sub: "" };
@@ -143,17 +152,35 @@ function auth(req, res, rota, q, corpo) {
 }
 
 function estatico(req, res, url) {
-  let p = decodeURIComponent(url.pathname); if (p === "/") p = "/index.html";
+  let p = decodeURIComponent(url.pathname);
+  // Como o Cloudflare Pages: /pagina.html → 308 para /pagina (mantendo ?query); /pagina serve pagina.html
+  if (p.endsWith(".html")) { const destino = p === "/index.html" ? "/" : p.slice(0, -5); res.writeHead(308, { Location: destino + url.search }); return res.end(); }
+  if (p === "/") p = "/index.html";
+  else if (!path.extname(p) && fs.existsSync(path.join(SITE, p + ".html"))) p += ".html";
   const arq = path.join(SITE, path.normalize(p));
   if (!arq.startsWith(SITE)) return enviar(res, 403, "");
   let corpo;
-  if (p === "/config.js") corpo = fs.readFileSync(path.join(SITE, "config.js"), "utf8").replace(/SUPABASE_URL: "[^"]*"/, `SUPABASE_URL: "http://127.0.0.1:${PORT}"`).replace(/SUPABASE_ANON_KEY: "[^"]*"/, `SUPABASE_ANON_KEY: "${jwt("", "anon")}"`);
+  if (p === "/config.js") corpo = fs.readFileSync(path.join(SITE, "config.js"), "utf8").replace(/SUPABASE_URL: "[^"]*"/, `SUPABASE_URL: "http://127.0.0.1:${PORT}"`).replace(/SUPABASE_ANON_KEY: "[^"]*"/, `SUPABASE_ANON_KEY: "${jwt("", "anon")}"`).replace(/TURNSTILE_SITE_KEY: "[^"]*"/, `TURNSTILE_SITE_KEY: "${TURNSTILE_SITE}"`);
   else { try { corpo = fs.readFileSync(arq); } catch (_) { res.writeHead(404); return res.end("404"); } }
   const tipos = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json" };
   const h = { "Content-Type": tipos[path.extname(arq)] || "application/octet-stream" };
-  for (const regra of vercel.headers) if (new RegExp("^" + regra.source.replace(/\(\.\*\)/, ".*") + "$").test(p)) for (const x of regra.headers) h[x.key] = x.value;
+  const caminho = decodeURIComponent(url.pathname);
+  for (const r of regrasHeaders) if (r.re.test(caminho)) Object.assign(h, r.h);
   delete h["Strict-Transport-Security"];
   res.writeHead(200, h); res.end(corpo);
+}
+
+// Roda a função do Cloudflare Pages (functions/api/agendar.js) como o Pages faria
+let modFuncao = null;
+async function paginaFuncao(req, res, url, dados) {
+  if (req.method !== "POST") { res.writeHead(404); return res.end(); }
+  modFuncao = modFuncao || await import(path.join(SITE, "..", "functions", "api", "agendar.js"));
+  const headers = { ...req.headers, "cf-connecting-ip": req.headers["x-teste-ip"] || "127.0.0.1" };
+  delete headers["content-length"];
+  const request = new Request(url.href, { method: "POST", headers, body: dados });
+  const env = { SUPABASE_URL: `http://127.0.0.1:${PORT}`, SUPABASE_SECRET_KEY: SECRET, TURNSTILE_SECRET_KEY: process.env.SHIM_TURNSTILE_SECRET || "" };
+  const r = await modFuncao.onRequestPost({ request, env });
+  res.writeHead(r.status, { "Content-Type": "application/json" }); res.end(await r.text());
 }
 
 http.createServer((req, res) => {
@@ -168,6 +195,7 @@ http.createServer((req, res) => {
       if ((m = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/))) return rpc(req, res, m[1], corpo);
       if ((m = url.pathname.match(/^\/rest\/v1\/(\w+)$/))) return tabela(req, res, m[1], url.searchParams, corpo);
       if ((m = url.pathname.match(/^\/auth\/v1\/(\w+)$/))) return auth(req, res, m[1], url.searchParams, corpo);
+      if (url.pathname === "/api/agendar") return paginaFuncao(req, res, url, dados).catch((e) => enviar(res, 500, { message: String(e.message) }));
       if (url.pathname.startsWith("/functions/v1/")) return enviar(res, 503, { erro: "WHATSAPP_NAO_CONFIGURADO" });
       if (url.pathname.startsWith("/realtime/")) { res.writeHead(404); return res.end(); }
       return estatico(req, res, url);

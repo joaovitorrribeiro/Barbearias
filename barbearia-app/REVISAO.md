@@ -148,7 +148,7 @@ Testes: segurança 53, regras 54, correções 16, melhorias 113, código 37, aud
 
 ## Auditoria de 01/12/2026 (testes de segurança, concorrência e telas)
 
-Todos os testes antigos foram rodados de novo num Postgres 16 limpo (297 verificações) e foram criados dois conjuntos novos: `testes/t-concorrencia.sh` (operações simultâneas) e `testes/e2e/` (telas do cliente e do barbeiro no navegador, sobre o banco real, com a CSP do `vercel.json` ligada).
+Todos os testes antigos foram rodados de novo num Postgres 16 limpo (297 verificações) e foram criados dois conjuntos novos: `testes/t-concorrencia.sh` (operações simultâneas) e `testes/e2e/` (telas do cliente e do barbeiro no navegador, sobre o banco real, com a CSP ligada). Hospedagem trocada da Vercel (plano gratuito proíbe uso comercial) para o Cloudflare Pages: `vercel.json` virou `site/_headers`.
 
 | Achado | Gravidade | Como ficou |
 |---|---|---|
@@ -158,8 +158,8 @@ Todos os testes antigos foram rodados de novo num Postgres 16 limpo (297 verific
 | "Desfazer" o cancelamento de um horário que, nesse meio-tempo, foi bloqueado deixava o atendimento dentro do bloqueio | Baixa | Corrigido: reativar confere os bloqueios de novo (`HORARIO_BLOQUEADO`) |
 | Biblioteca do Supabase vinda de CDN, autorizada na CSP | Baixa | Corrigido: `site/supabase.js` servido pelo próprio site; CSP só aceita scripts do site |
 | Teste "dia no passado recusado" falhava entre 21h e 0h (usava a data UTC) | Só no teste | Corrigido o teste |
-| Lotar a agenda com agendamentos falsos: com o cabeçalho `X-Forwarded-For` forjado, 60 agendamentos falsos em 1 hora foram aceitos, a terça inteira ficou lotada e, depois, um cliente de verdade recebeu `MUITAS_TENTATIVAS` | **Alta** (se o Supabase repassar o cabeçalho forjado; mesmo sem isso, basta usar várias conexões) | **Pendente**: conferir no ar quais cabeçalhos chegam ao banco (`cf-connecting-ip`) e colocar o Cloudflare Turnstile antes de divulgar o link em massa |
+| Lotar a agenda com agendamentos falsos: com o cabeçalho `X-Forwarded-For` forjado, 60 agendamentos falsos em 1 hora foram aceitos, a terça inteira ficou lotada e, depois, um cliente de verdade recebeu `MUITAS_TENTATIVAS` | **Alta** (se o Supabase repassar o cabeçalho forjado; mesmo sem isso, basta usar várias conexões) | **Resolvido no código** (falta ligar no ar, README 4.4): agendar e fila passam pela função `/api/agendar` do Cloudflare Pages, que confere o Turnstile e informa o IP real; com `exigir_verificacao` ligada, o banco recusa pedidos diretos pela chave pública. Testado: `t-protecao.sql`, `testes/api/` e `e2e/rodar.sh --turnstile` |
 | Barbeiro consegue marcar "Concluído" num horário futuro | Baixa (UX) | Pendente: avaliar se o botão deve aparecer só depois do início |
-| Confirmação por código: com IP forjado, o teto global é 200 códigos/hora, o que pode virar custo na Meta | Média (só se a função for ligada) | Pendente: baixar o teto global e usar Turnstile antes de ligar |
+| Confirmação por código: com IP forjado, o teto global é 200 códigos/hora, o que pode virar custo na Meta | Média (só se a função for ligada) | Pendente: o envio do código (`enviar-codigo`) ainda não passa pelo Turnstile; fazer isso antes de ligar a função |
 
 Confirmado sem problemas: visitante não lê nenhuma tabela nem chama funções do barbeiro; conta logada que não é barbeiro não vê nada; nenhuma função interna está exposta; toda função `security definer` tem `search_path` fixo; XSS pelo nome do cliente não executa nem na tela do cliente, nem no link, nem na agenda do barbeiro; planilha exportada protege contra fórmulas; 30 celulares no mesmo horário → só 1 agenda; remarcar e agendar ao mesmo tempo → sem duplicidade; robôs de envio em paralelo não duplicam mensagens; força bruta no código de 6 dígitos para em 5 tentativas mesmo com 60 chutes simultâneos; webhook do WhatsApp confere a assinatura da Meta em tempo constante.

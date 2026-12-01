@@ -108,6 +108,9 @@ create index if not exists mensagens_destino_idx on public.mensagens (destino, t
 -- O código e a chave são guardados só como resumo (hash), nunca em texto.
 -- =====================================================================
 alter table public.config add column if not exists confirmar_por_codigo boolean not null default false;
+-- Ligada (no ar, com o Turnstile configurado): agendar e entrar na fila só pela função
+-- /api/agendar do Cloudflare Pages, que confere o anti-robô e informa o IP real.
+alter table public.config add column if not exists exigir_verificacao boolean not null default false;
 
 create table if not exists public.codigos_verificacao (
   id          uuid primary key default gen_random_uuid(),
@@ -256,6 +259,30 @@ language sql volatile set search_path = '' as $$
 $$;
 revoke execute on function public.travar_agenda() from public, anon, authenticated;
 
+-- Endereço de internet de quem está agendando.
+-- 1º: o IP informado pelo servidor do site (Cloudflare Pages, depois de conferir o Turnstile).
+--     Só as funções *_verificado, que o público não pode chamar, gravam esse valor.
+-- 2º: cabeçalhos repassados pelo Supabase (cf-connecting-ip; x-forwarded-for pode ser forjado).
+create or replace function public.ip_do_cliente() returns text
+language sql stable set search_path = '' as $$
+  select nullif(btrim(coalesce(
+    nullif(current_setting('barbearia.ip_verificado', true), ''),
+    current_setting('request.headers', true)::json->>'cf-connecting-ip',
+    split_part(current_setting('request.headers', true)::json->>'x-forwarded-for', ',', 1))), '');
+$$;
+revoke execute on function public.ip_do_cliente() from public, anon, authenticated;
+
+-- Com "exigir_verificacao" ligada, recusa o que não passou pelo anti-robô
+create or replace function public.exigir_verificado() returns void
+language plpgsql stable set search_path = '' as $$
+begin
+  if (select exigir_verificacao from public.config where id = 1)
+     and nullif(current_setting('barbearia.ip_verificado', true), '') is null then
+    raise exception 'VERIFICACAO_NECESSARIA';
+  end if;
+end $$;
+revoke execute on function public.exigir_verificado() from public, anon, authenticated;
+
 -- Com a confirmação ligada, o agendamento exige a chave do aparelho daquele telefone
 create or replace function public.conferir_chave(p_tel text, p_chave uuid) returns void
 language plpgsql volatile security definer set search_path = '' as $$
@@ -370,6 +397,7 @@ begin
 
   v_tel := public.normalizar_tel(p_tel);
   if v_tel !~ '^55[1-9][0-9][0-9]{8,9}$' then raise exception 'TELEFONE_INVALIDO'; end if;
+  perform public.exigir_verificado();
   perform public.conferir_chave(v_tel, p_chave);
 
   select * into s from public.servicos where id = p_servico and ativo;
@@ -390,9 +418,7 @@ begin
          and a.inicio > now()) >= c.max_agendamentos_por_tel then
     raise exception 'LIMITE_POR_TELEFONE';
   end if;
-  v_ip := nullif(coalesce(
-            current_setting('request.headers', true)::json->>'cf-connecting-ip',
-            split_part(current_setting('request.headers', true)::json->>'x-forwarded-for', ',', 1)), '');
+  v_ip := public.ip_do_cliente();
   if v_ip is not null then
     v_ip := encode(sha256(convert_to(btrim(v_ip) || ':barbearia', 'UTF8')), 'hex');
     -- Folga para operadoras de celular, que colocam muitos clientes no mesmo endereço (CGNAT)
@@ -524,6 +550,7 @@ begin
   if char_length(v_nome) < 2 or char_length(v_nome) > 60 then raise exception 'NOME_INVALIDO'; end if;
   v_tel := public.normalizar_tel(p_tel);
   if v_tel !~ '^55[1-9][0-9][0-9]{8,9}$' then raise exception 'TELEFONE_INVALIDO'; end if;
+  perform public.exigir_verificado();
   perform public.conferir_chave(v_tel, p_chave);
   if not exists (select 1 from public.servicos where id = p_servico and ativo) then raise exception 'SERVICO_INVALIDO'; end if;
   if p_dia is null or p_dia < hoje or p_dia > hoje + c.dias_a_frente then raise exception 'DIA_INVALIDO'; end if;
@@ -538,9 +565,7 @@ begin
     raise exception 'MUITAS_TENTATIVAS';
   end if;
   -- Mesmo limite por conexão do agendamento: impede encher a fila com números de terceiros
-  v_ip := nullif(coalesce(
-            current_setting('request.headers', true)::json->>'cf-connecting-ip',
-            split_part(current_setting('request.headers', true)::json->>'x-forwarded-for', ',', 1)), '');
+  v_ip := public.ip_do_cliente();
   if v_ip is not null then
     v_ip := encode(sha256(convert_to(btrim(v_ip) || ':barbearia', 'UTF8')), 'hex');
     if (select count(*) from public.tentativas_agendamento t
@@ -555,6 +580,32 @@ begin
   values (p_servico, p_profissional, p_dia, v_nome, v_tel);
   return json_build_object('ok', true, 'ja_estava', false);
 end $$;
+
+-- Versões chamadas pelo servidor do site (Cloudflare Pages) depois de conferir o Turnstile.
+-- Só a chave secreta (service_role) chama; o IP vem do Cloudflare e não pode ser forjado.
+create or replace function public.agendar_verificado(
+  p_servico int, p_dia date, p_hora text, p_nome text, p_tel text, p_ip text,
+  p_profissional int default null, p_aceita_retorno boolean default false, p_chave uuid default null)
+returns json language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if nullif(btrim(coalesce(p_ip, '')), '') is null or char_length(p_ip) > 64 then raise exception 'IP_INVALIDO'; end if;
+  perform set_config('barbearia.ip_verificado', btrim(p_ip), true);
+  return public.criar_agendamento(p_servico, p_dia, p_hora, p_nome, p_tel, p_profissional, p_aceita_retorno, p_chave);
+end $$;
+
+create or replace function public.entrar_lista_espera_verificado(
+  p_servico int, p_dia date, p_nome text, p_tel text, p_ip text,
+  p_profissional int default null, p_chave uuid default null)
+returns json language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if nullif(btrim(coalesce(p_ip, '')), '') is null or char_length(p_ip) > 64 then raise exception 'IP_INVALIDO'; end if;
+  perform set_config('barbearia.ip_verificado', btrim(p_ip), true);
+  return public.entrar_lista_espera(p_servico, p_dia, p_nome, p_tel, p_profissional, p_chave);
+end $$;
+revoke execute on function public.agendar_verificado(int, date, text, text, text, text, int, boolean, uuid) from public, anon, authenticated;
+revoke execute on function public.entrar_lista_espera_verificado(int, date, text, text, text, int, uuid) from public, anon, authenticated;
+grant execute on function public.agendar_verificado(int, date, text, text, text, text, int, boolean, uuid) to service_role;
+grant execute on function public.entrar_lista_espera_verificado(int, date, text, text, text, int, uuid) to service_role;
 
 -- Parar de receber convites de retorno (botão do WhatsApp ou link)
 create or replace function public.sair_dos_convites(p_token uuid) returns json

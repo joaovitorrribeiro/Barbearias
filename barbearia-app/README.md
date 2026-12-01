@@ -4,7 +4,8 @@ Sistema de agendamento online com área do barbeiro e WhatsApp automático prepa
 
 ```
 barbearia-app/
-├── site/                       → o que vai para a internet (Vercel)
+├── site/                       → o que vai para a internet (Cloudflare Pages)
+├── functions/api/agendar.js    → anti-robô: confere o Turnstile antes de agendar (Cloudflare Pages)
 │   ├── index.html              → tela do cliente (agendar)
 │   ├── meu-horario.html        → link do cliente para ver, remarcar ou cancelar
 │   ├── meus-horarios.html      → próximos horários e cartão fidelidade do cliente
@@ -29,7 +30,7 @@ barbearia-app/
 └── REVISAO.md                  → autocrítica e pontos pendentes
 ```
 
-Os nomes de menus do Supabase, GitHub e Vercel podem mudar um pouco com o tempo; se algo não estiver exatamente onde o guia diz, procure pelo nome parecido.
+Os nomes de menus do Supabase, GitHub e Cloudflare podem mudar um pouco com o tempo; se algo não estiver exatamente onde o guia diz, procure pelo nome parecido.
 
 ---
 
@@ -57,7 +58,7 @@ Os nomes de menus do Supabase, GitHub e Vercel podem mudar um pouco com o tempo;
    insert into public.admins (user_id) values ('COLE-O-UID-AQUI');
    ```
 4. **Importante para a segurança:** em **Authentication** → **Sign In / Providers** (ou **Settings**), **desligue "Allow new users to sign up"**. Assim ninguém consegue criar conta por conta própria.
-5. Em **Authentication** → **URL Configuration**, coloque em **Site URL** o endereço do site (da etapa 4) e adicione em **Redirect URLs** o endereço `https://SEU-ENDERECO.vercel.app/nova-senha.html`. É o que faz o "Esqueci minha senha" funcionar.
+5. Em **Authentication** → **URL Configuration**, coloque em **Site URL** o endereço do site (da etapa 4) e adicione em **Redirect URLs** o endereço `https://rolliandenis.seudominio.com.br/nova-senha.html` (troque pelo seu). É o que faz o "Esqueci minha senha" funcionar.
 6. Use uma senha forte e exclusiva para o barbeiro (12 caracteres ou mais) e não a salve em celular compartilhado.
 
 ## Etapa 3 · Ligar o site ao banco · ~5 min
@@ -67,19 +68,50 @@ Os nomes de menus do Supabase, GitHub e Vercel podem mudar um pouco com o tempo;
 3. Abra `site/config.js` e cole nos campos `SUPABASE_URL` e `SUPABASE_ANON_KEY`.
    - A chave `anon` é pública por natureza. **Nunca** use a `service_role` no site.
 
-## Etapa 4 · Publicar o site (GitHub + Vercel) · ~20 min
+## Etapa 4 · Publicar o site (GitHub + Cloudflare Pages + domínio próprio) · ~40 min
 
-1. Crie uma conta em **github.com** e um repositório novo, por exemplo `barbearia-app` (pode ser privado).
-2. Clique em **uploading an existing file** e arraste **todo o conteúdo** da pasta `barbearia-app` (as pastas `site` e `supabase` e os arquivos .md). Clique em **Commit changes**.
-3. Crie uma conta em **vercel.com** entrando com o GitHub.
-4. **Add New** → **Project** → escolha o repositório `barbearia-app`.
-5. Em **Root Directory**, escolha a pasta **`site`** (neste repositório: **`barbearia-app/site`**). Framework: **Other**. Clique em **Deploy**.
-6. Em um minuto você recebe um endereço como `barbearia-app.vercel.app`.
-   - Cliente: `https://SEU-ENDERECO.vercel.app`
-   - Barbeiro: `https://SEU-ENDERECO.vercel.app/barbeiro.html` (a Gestão fica no menu do topo)
-7. Para trocar o endereço por algo como `barbeariadoze.vercel.app`: **Settings** → **Domains**.
+O site fica no **Cloudflare Pages** (o plano gratuito permite uso comercial), com o anti-robô **Turnstile** da própria Cloudflare. Sugestão de endereço: um subdomínio por barbearia no seu domínio, por exemplo `rolliandenis.seudominio.com.br`; assim o mesmo domínio serve para os próximos clientes.
+
+### 4.1 Domínio na Cloudflare (uma vez só, vale para todas as barbearias)
+1. Crie uma conta em **dash.cloudflare.com** → **Add a domain** (ou **Onboard a domain**) → digite `seudominio.com.br` → plano **Free**.
+2. A Cloudflare mostra **dois servidores DNS** (algo como `ana.ns.cloudflare.com`). No site onde o domínio foi registrado (para `.com.br`, o **registro.br** → seu domínio → **DNS** → **Alterar servidores DNS**), troque os servidores pelos da Cloudflare.
+3. Espere o e-mail "domínio ativo" (de minutos a algumas horas). Se um dia usar e-mail com esse domínio, os registros MX são criados na Cloudflare, em **DNS → Records**.
+
+### 4.2 Código no GitHub
+O código já está no GitHub. A pasta `barbearia-app/` tem `site/` (as telas) e `functions/` (o `/api/agendar`, que confere o anti-robô).
+
+### 4.3 Criar o site no Cloudflare Pages
+1. **Workers & Pages** → **Create** → aba **Pages** → **Connect to Git** → autorize o GitHub e escolha o repositório.
+2. Configuração do build:
+   - Framework preset: **None**
+   - Build command: *(vazio)*
+   - Build output directory: **`site`**
+   - Root directory (em *Advanced*): **`barbearia-app`**
+3. **Save and Deploy**. Em um minuto sai um endereço `https://NOME.pages.dev`.
+4. No projeto → **Custom domains** → **Set up a custom domain** → `rolliandenis.seudominio.com.br`. Com o domínio na Cloudflare, o DNS e o certificado são criados sozinhos.
+   - Cliente: `https://rolliandenis.seudominio.com.br`
+   - Barbeiro: `https://rolliandenis.seudominio.com.br/barbeiro` (a Gestão fica no menu do topo)
+   - O Cloudflare Pages tira o `.html` dos endereços sozinho (`/barbeiro.html` vira `/barbeiro`); os links antigos continuam funcionando.
+5. Volte à **Etapa 2, item 5** e use esse endereço no Supabase.
 
 Toda alteração enviada ao GitHub publica o site de novo automaticamente.
+
+### 4.4 Anti-robô (Turnstile): ligar antes de divulgar o link
+Sem isso, alguém com algumas conexões diferentes consegue lotar a agenda com horários falsos (testado na auditoria de 01/12/2026).
+
+1. Na Cloudflare → **Turnstile** → **Add widget**: nome `Barbearia Rollian`, hostname `rolliandenis.seudominio.com.br` (e o `NOME.pages.dev`, para testes), modo **Managed**. Anote a **Site Key** (pública) e a **Secret Key**.
+2. No Supabase → **Project Settings** → **API Keys** → copie uma **Secret key** (`sb_secret_...`; em projetos antigos, a `service_role`). Ela fica **só** na Cloudflare, nunca no site.
+3. No Cloudflare Pages → projeto → **Settings** → **Variables and Secrets** → **Production** → adicione:
+   - `SUPABASE_URL` = `https://SEU-PROJETO.supabase.co` (tipo Text)
+   - `SUPABASE_SECRET_KEY` = a chave do passo 2 (tipo **Secret**)
+   - `TURNSTILE_SECRET_KEY` = a Secret Key do Turnstile (tipo **Secret**)
+4. Em `site/config.js`, preencha `TURNSTILE_SITE_KEY` com a **Site Key** e envie ao GitHub. Espere a publicação terminar (**Deployments**).
+5. Faça um agendamento de teste pelo site. Se deu certo, rode no SQL Editor do Supabase:
+   ```sql
+   update public.config set exigir_verificacao = true;
+   ```
+   A partir daí, o banco recusa agendamento e fila de espera que não passaram pelo anti-robô. O IP usado no limite por conexão passa a ser o informado pela Cloudflare, que não dá para forjar.
+6. Se algo der errado, `update public.config set exigir_verificacao = false;` volta ao modo anterior na hora (o site continua funcionando com ou sem o Turnstile).
 
 ## Etapa 5 · Testes antes de mostrar · ~20 min
 
@@ -99,7 +131,8 @@ Use dois celulares (um como cliente, outro como barbeiro):
 - [ ] Ajustes: mudar o preço de um serviço e conferir que aparece para o cliente
 - [ ] Ajustes: tirar o almoço ou mudar o horário e conferir os horários oferecidos
 - [ ] Login: "Esqueci minha senha" chega no e-mail e o link abre a tela de nova senha
-- [ ] Limite contra robôs: do mesmo celular, o 5º agendamento seguido dentro de 1 hora é recusado (confirma que o Supabase está repassando o endereço de conexão)
+- [ ] Limite contra robôs: do mesmo celular (mesma rede), o 9º agendamento seguido dentro de 1 hora é recusado (confirma que o IP da Cloudflare está chegando ao banco)
+- [ ] Anti-robô ligado (`exigir_verificacao = true`): agendar pelo site funciona; no Table Editor, `tentativas_agendamento` ganha uma linha a cada agendamento
 - [ ] Barbeiro adiciona um atendimento manual e bloqueia um horário
 - [ ] Botões de WhatsApp abrem a conversa certa com a mensagem pronta
 - [ ] Num dia lotado, aparecem os "Próximos horários livres" de outros dias; tocar em um já escolhe dia e hora
@@ -111,7 +144,7 @@ Use dois celulares (um como cliente, outro como barbeiro):
 - [ ] Gestão mostra "O que o app fez no período"
 - [ ] No celular, "Adicionar à tela inicial" instala o app
 
-Para instalar no celular: no Android, menu do Chrome → **Adicionar à tela inicial**. No iPhone, Safari → **Compartilhar** → **Adicionar à Tela de Início**. O barbeiro deve fazer isso a partir da página `barbeiro.html`.
+Para instalar no celular: no Android, menu do Chrome → **Adicionar à tela inicial**. No iPhone, Safari → **Compartilhar** → **Adicionar à Tela de Início**. O barbeiro deve fazer isso a partir da página `/barbeiro`.
 
 ---
 
@@ -213,7 +246,7 @@ npx supabase secrets set \
   WA_APP_SECRET="app-secret-da-meta" \
   WA_VERIFY_TOKEN="invente-uma-frase-secreta" \
   CRON_SECRET="invente-outro-segredo-longo" \
-  SITE_URL="https://SEU-ENDERECO.vercel.app"
+  SITE_URL="https://rolliandenis.seudominio.com.br"
 ```
 
 O `--no-verify-jwt` é necessário porque a Meta e o agendador não têm login no Supabase; a proteção desses robôs é feita pela assinatura da Meta e pelo `CRON_SECRET`. O `enviar-codigo` é chamado pelo próprio site, por isso fica com a verificação padrão e só aceita pedidos vindos do `SITE_URL`.
@@ -250,7 +283,7 @@ Ele cria `../clientes/ramos-barber-club/` com a pasta `site/`, o `inicial.sql` e
 
 1. Supabase novo: rode `schema.sql`, `gestao.sql`, `melhorias.sql` e o `inicial.sql` gerado (etapa 1).
 2. Login do barbeiro (etapa 2) e chaves no `config.js` (etapa 3, ou passe `--supabase-url` e `--supabase-anon` ao script).
-3. Publique a pasta `site/` gerada na Vercel (etapa 4).
+3. Publique no Cloudflare Pages (etapa 4.3): Root directory = a pasta gerada, Build output directory = `site`. Crie um widget do Turnstile para o novo endereço (etapa 4.4).
 4. O próprio barbeiro termina no app, em **Ajustes**: serviços e preços, equipe, página da barbearia, retorno e fidelidade.
 5. Quando tiver a logo definitiva, troque `site/marca/logo.svg`, `icone.svg` e os PNG.
 
@@ -260,6 +293,6 @@ Tempo estimado para uma barbearia nova: cerca de 1 hora, a maior parte criando a
 
 ## Reforços de segurança recomendados (quando o site estiver no ar)
 
-1. **Verificação anti-robô (Cloudflare Turnstile, gratuita):** é a proteção mais forte contra alguém lotar a agenda com agendamentos falsos usando muitas conexões diferentes. Exige criar uma conta na Cloudflare; com as chaves em mãos, a integração é rápida.
-2. **Biblioteca do Supabase fixada (feito em 01/12/2026):** o site usa `site/supabase.js` (supabase-js 2.45.4, tirado do pacote oficial do npm), e o `vercel.json` não autoriza mais scripts de nenhum CDN. Para atualizar a biblioteca, troque esse arquivo por uma versão nova do pacote `@supabase/supabase-js` (`dist/umd/supabase.js`) e rode os testes das telas.
+1. **Verificação anti-robô (Cloudflare Turnstile):** integrada em 01/12/2026. Basta seguir a etapa 4.4.
+2. **Biblioteca do Supabase fixada (feito em 01/12/2026):** o site usa `site/supabase.js` (supabase-js 2.45.4, tirado do pacote oficial do npm), e o `site/_headers` (cabeçalhos de segurança do Cloudflare Pages) não autoriza scripts de nenhum CDN, só do próprio site e do Turnstile. Para atualizar a biblioteca, troque esse arquivo por uma versão nova do pacote `@supabase/supabase-js` (`dist/umd/supabase.js`) e rode os testes das telas.
 3. **Backup:** no plano gratuito do Supabase não há backup automático com restauração fácil. Exporte a planilha da Gestão todo mês, ou considere o plano pago quando o app estiver gerando renda.

@@ -336,3 +336,7 @@ button.cal-dia[aria-pressed="true"] { background: var(--brass); border-color: va
 }
 .aba small { font-weight: 400; color: var(--muted); }
 .aba[aria-selected="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+/* Anti-robô (Turnstile): só ocupa espaço quando a caixinha precisa aparecer */
+.anti-robo { max-width: 100%; overflow: hidden; }
+.anti-robo:empty { display: none; }
