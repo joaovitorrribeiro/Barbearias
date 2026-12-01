@@ -1,0 +1,12 @@
+# Testes automáticos
+
+- `t-seguranca.sql`: 53 ataques ao banco (visitante e usuário logado tentando ler, alterar, virar administrador, abusar das funções).
+- `t-regras.sql`: 54 verificações de horários, almoço, bloqueios, cancelamento, fechamento e conferência dos relatórios contra contas independentes.
+- `t-melhorias.sql`: 113 verificações de equipe, próximos horários, remarcação, fila de espera, retorno, avaliação, fidelidade, resultados e segurança das novas funções.
+- `t-codigo.sql`: 37 verificações da confirmação por código (desligada não muda nada; ligada exige o código; força bruta, bombardeio de códigos, chave de outro número, validade de 90 dias, sair do celular, LGPD).
+- `t-auditoria.sql`: 24 verificações da auditoria de 23/11 (permissões explícitas nas tabelas, o barbeiro continua fazendo tudo, limite por conexão no agendamento e na fila de espera, capacidade da agenda com equipe e datas especiais, robôs do WhatsApp).
+- `t-correcoes.sql`: correções da rodada de testes (telefone com zero, nome com caracteres invisíveis, limite por conexão, lembretes em horário decente, exclusão de dados).
+- `t-telas.py`: 35 verificações das telas no navegador (7 tamanhos de tela, ataques pelo nome do cliente, entradas inválidas, duplo toque, acessibilidade, modo escuro), rodando sobre a demonstração.
+- `banco.sh`: sobe um Postgres local imitando o Supabase e carrega schema, gestão e melhorias para rodar os testes do banco.
+
+Cada linha dos testes do banco imprime PASSOU ou FALHOU.
