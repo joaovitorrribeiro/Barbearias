@@ -245,6 +245,17 @@ language sql stable security definer set search_path = '' as $$
   from c;
 $$;
 
+-- Fila única para mexer na agenda. Pedidos que chegam no mesmo instante passam
+-- um de cada vez (milissegundos), e cada um enxerga o que o anterior gravou.
+-- Sem isso, testes com pedidos simultâneos mostraram: um telefone com limite 2
+-- conseguiu 5 horários; um bloqueio e um agendamento entraram no mesmo período;
+-- e, com equipe, o 2º cliente de "qualquer um" era recusado com outro profissional livre.
+create or replace function public.travar_agenda() returns void
+language sql volatile set search_path = '' as $$
+  select pg_advisory_xact_lock(hashtext('barbearia:agenda'));
+$$;
+revoke execute on function public.travar_agenda() from public, anon, authenticated;
+
 -- Com a confirmação ligada, o agendamento exige a chave do aparelho daquele telefone
 create or replace function public.conferir_chave(p_tel text, p_chave uuid) returns void
 language plpgsql volatile security definer set search_path = '' as $$
@@ -349,6 +360,7 @@ declare
   c public.config; s public.servicos; v_tel text; v_nome text; v_ini timestamptz; v_ip text;
   v_prof int; v_prof_nome text; v_fila boolean; novo public.agendamentos;
 begin
+  perform public.travar_agenda();
   select * into c from public.config where id = 1;
 
   if char_length(coalesce(p_nome, '')) > 200 then raise exception 'NOME_INVALIDO'; end if;
@@ -471,6 +483,7 @@ create or replace function public.remarcar_agendamento(p_token uuid, p_dia date,
 language plpgsql volatile security definer set search_path = '' as $$
 declare c public.config; a public.agendamentos; v_ini timestamptz; v_prof int;
 begin
+  perform public.travar_agenda();
   select * into c from public.config where id = 1;
   select * into a from public.agendamentos where token = p_token for update;
   if not found or a.status not in ('marcado', 'confirmado')
@@ -503,6 +516,7 @@ create or replace function public.entrar_lista_espera(
 language plpgsql volatile security definer set search_path = '' as $$
 declare c public.config; v_tel text; v_nome text; hoje date; v_ip text;
 begin
+  perform public.travar_agenda();
   select * into c from public.config where id = 1;
   hoje := (now() at time zone c.fuso)::date;
   v_nome := btrim(regexp_replace(regexp_replace(coalesce(left(p_nome, 200), ''),
@@ -576,7 +590,13 @@ begin
     new.cliente_tel := nullif(public.normalizar_tel(new.cliente_tel), '');
   end if;
 
-  if recalcular then
+  -- Ocupa um período (novo, movido ou reativado): entra na fila da agenda antes de conferir os bloqueios.
+  -- Mudanças só de situação (concluir, faltar, cancelar) não precisam esperar.
+  if new.status <> 'cancelado' and (recalcular or old.status = 'cancelado') then
+    perform public.travar_agenda();
+  end if;
+
+  if recalcular or (tg_op = 'UPDATE' and old.status = 'cancelado' and new.status <> 'cancelado') then
     select duracao_min, preco_centavos into dur, preco from public.servicos where id = new.servico_id;
     new.fim := new.inicio + make_interval(mins => dur);
     if trocou_servico then new.preco_centavos := preco; end if;
@@ -603,6 +623,7 @@ end $$;
 create or replace function public.tg_bloqueio_antes() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  perform public.travar_agenda();
   if exists (select 1 from public.agendamentos a
               where a.status <> 'cancelado'
                 and (new.profissional_id is null or a.profissional_id = new.profissional_id)

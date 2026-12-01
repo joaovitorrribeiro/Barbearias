@@ -94,7 +94,7 @@ select t('mesmo profissional mantido', 'postgres', format($q$select (profissiona
 select t('entra na fila de quarta', 'anon', format($q$select entrar_lista_espera(1, %L, 'Fila Um', '37977770011')->>'ja_estava'$q$, :'quarta'), '=false');
 select t('entrar de novo não duplica', 'anon', format($q$select entrar_lista_espera(1, %L, 'Fila Um', '(37) 9 7777-0011')->>'ja_estava'$q$, :'quarta'), '=true');
 select t('telefone inválido recusado', 'anon', format($q$select entrar_lista_espera(1, %L, 'Fila X', '123')::text$q$, :'quarta'), 'erro');
-select t('dia no passado recusado', 'anon', $q$select entrar_lista_espera(1, current_date - 1, 'Fila X', '37977770012')::text$q$, 'erro');
+select t('dia no passado recusado', 'anon', $q$select entrar_lista_espera(1, (now() at time zone 'America/Sao_Paulo')::date - 1, 'Fila X', '37977770012')::text$q$, 'erro');
 select t('nome com código fica como texto', 'anon', format($q$select entrar_lista_espera(1, %L, '<script>x</script>', '37977770013')->>'ok'$q$, :'quinta'), '=true');
 select t('visitante não lê a fila', 'anon', 'select count(*)::text from lista_espera', 'erro');
 select t('barbeiro vê a fila do dia', 'authenticated', format($q$select json_array_length(fila_do_dia(%L))::text$q$, :'quarta'), '=1', :'ADM');

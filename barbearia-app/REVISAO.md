@@ -144,3 +144,22 @@ Testes: segurança 53, regras 54, correções 16, melhorias 113, código 37, aud
 1. Desligar "Allow new users to sign up" no Supabase (README, etapa 2, item 4).
 2. Ativar a proteção de senha vazada e exigir senha forte em Authentication → Policies, se o plano permitir.
 3. Quando a rede permitir, fixar o arquivo do supabase-js com `integrity` (SRI) ou hospedá-lo junto do site.
+
+
+## Auditoria de 01/12/2026 (testes de segurança, concorrência e telas)
+
+Todos os testes antigos foram rodados de novo num Postgres 16 limpo (297 verificações) e foram criados dois conjuntos novos: `testes/t-concorrencia.sh` (operações simultâneas) e `testes/e2e/` (telas do cliente e do barbeiro no navegador, sobre o banco real, com a CSP do `vercel.json` ligada).
+
+| Achado | Gravidade | Como ficou |
+|---|---|---|
+| Limite de horários por telefone furava com pedidos simultâneos: 5 pedidos ao mesmo tempo do mesmo número criaram 5 horários (limite 2) | Média | Corrigido: pedidos que mexem na agenda passam um de cada vez (`travar_agenda`, milissegundos) |
+| Bloqueio e agendamento no mesmo instante entravam os dois, deixando cliente marcado dentro do bloqueio | Média | Corrigido (mesma trava, nos gatilhos de agendamento e de bloqueio) |
+| Com equipe, dois clientes em "qualquer profissional" no mesmo horário: o 2º era recusado mesmo com outro profissional livre | Baixa | Corrigido (a escolha do profissional acontece dentro da trava) |
+| "Desfazer" o cancelamento de um horário que, nesse meio-tempo, foi bloqueado deixava o atendimento dentro do bloqueio | Baixa | Corrigido: reativar confere os bloqueios de novo (`HORARIO_BLOQUEADO`) |
+| Biblioteca do Supabase vinda de CDN, autorizada na CSP | Baixa | Corrigido: `site/supabase.js` servido pelo próprio site; CSP só aceita scripts do site |
+| Teste "dia no passado recusado" falhava entre 21h e 0h (usava a data UTC) | Só no teste | Corrigido o teste |
+| Lotar a agenda com agendamentos falsos: com o cabeçalho `X-Forwarded-For` forjado, 60 agendamentos falsos em 1 hora foram aceitos, a terça inteira ficou lotada e, depois, um cliente de verdade recebeu `MUITAS_TENTATIVAS` | **Alta** (se o Supabase repassar o cabeçalho forjado; mesmo sem isso, basta usar várias conexões) | **Pendente**: conferir no ar quais cabeçalhos chegam ao banco (`cf-connecting-ip`) e colocar o Cloudflare Turnstile antes de divulgar o link em massa |
+| Barbeiro consegue marcar "Concluído" num horário futuro | Baixa (UX) | Pendente: avaliar se o botão deve aparecer só depois do início |
+| Confirmação por código: com IP forjado, o teto global é 200 códigos/hora, o que pode virar custo na Meta | Média (só se a função for ligada) | Pendente: baixar o teto global e usar Turnstile antes de ligar |
+
+Confirmado sem problemas: visitante não lê nenhuma tabela nem chama funções do barbeiro; conta logada que não é barbeiro não vê nada; nenhuma função interna está exposta; toda função `security definer` tem `search_path` fixo; XSS pelo nome do cliente não executa nem na tela do cliente, nem no link, nem na agenda do barbeiro; planilha exportada protege contra fórmulas; 30 celulares no mesmo horário → só 1 agenda; remarcar e agendar ao mesmo tempo → sem duplicidade; robôs de envio em paralelo não duplicam mensagens; força bruta no código de 6 dígitos para em 5 tentativas mesmo com 60 chutes simultâneos; webhook do WhatsApp confere a assinatura da Meta em tempo constante.

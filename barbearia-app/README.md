@@ -73,7 +73,7 @@ Os nomes de menus do Supabase, GitHub e Vercel podem mudar um pouco com o tempo;
 2. Clique em **uploading an existing file** e arraste **todo o conteúdo** da pasta `barbearia-app` (as pastas `site` e `supabase` e os arquivos .md). Clique em **Commit changes**.
 3. Crie uma conta em **vercel.com** entrando com o GitHub.
 4. **Add New** → **Project** → escolha o repositório `barbearia-app`.
-5. Em **Root Directory**, escolha a pasta **`site`**. Framework: **Other**. Clique em **Deploy**.
+5. Em **Root Directory**, escolha a pasta **`site`** (neste repositório: **`barbearia-app/site`**). Framework: **Other**. Clique em **Deploy**.
 6. Em um minuto você recebe um endereço como `barbearia-app.vercel.app`.
    - Cliente: `https://SEU-ENDERECO.vercel.app`
    - Barbeiro: `https://SEU-ENDERECO.vercel.app/barbeiro.html` (a Gestão fica no menu do topo)
@@ -261,5 +261,5 @@ Tempo estimado para uma barbearia nova: cerca de 1 hora, a maior parte criando a
 ## Reforços de segurança recomendados (quando o site estiver no ar)
 
 1. **Verificação anti-robô (Cloudflare Turnstile, gratuita):** é a proteção mais forte contra alguém lotar a agenda com agendamentos falsos usando muitas conexões diferentes. Exige criar uma conta na Cloudflare; com as chaves em mãos, a integração é rápida.
-2. **Fixar a biblioteca do Supabase:** hoje o site carrega `supabase.min.js` de um CDN. Baixe esse arquivo para a pasta `site/` e troque o endereço nos arquivos `.html` por `supabase.min.js`, e então remova `https://cdn.jsdelivr.net` do `vercel.json`. Assim o site não depende de um arquivo de terceiros que poderia ser alterado.
+2. **Biblioteca do Supabase fixada (feito em 01/12/2026):** o site usa `site/supabase.js` (supabase-js 2.45.4, tirado do pacote oficial do npm), e o `vercel.json` não autoriza mais scripts de nenhum CDN. Para atualizar a biblioteca, troque esse arquivo por uma versão nova do pacote `@supabase/supabase-js` (`dist/umd/supabase.js`) e rode os testes das telas.
 3. **Backup:** no plano gratuito do Supabase não há backup automático com restauração fácil. Exporte a planilha da Gestão todo mês, ou considere o plano pago quando o app estiver gerando renda.

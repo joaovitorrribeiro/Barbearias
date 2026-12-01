@@ -25,7 +25,8 @@ alter default privileges in schema public grant all on sequences to anon, authen
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
 EOF
-cp /home/claude/barbearia-app/supabase/schema.sql /home/claude/barbearia-app/supabase/gestao.sql /home/claude/barbearia-app/supabase/melhorias.sql $D/
+APP="$(cd "$(dirname "$0")/.." && pwd)"
+cp "$APP/supabase/schema.sql" "$APP/supabase/gestao.sql" "$APP/supabase/melhorias.sql" $D/
 chmod a+r $D/*.sql
 su postgres -c "$PGBIN/initdb -D $D/data -A trust >/dev/null && $PGBIN/pg_ctl -D $D/data -o '-k $D -p $P -c listen_addresses= -c wal_level=logical' -l $D/log start >/dev/null"
 psqlr "-v ON_ERROR_STOP=1 -f $D/stub.sql -f $D/schema.sql -f $D/gestao.sql -f $D/melhorias.sql" 2>&1 | grep -v NOTICE || true

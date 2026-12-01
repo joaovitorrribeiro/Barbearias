@@ -1,0 +1,184 @@
+// Testes E2E das telas (cliente e barbeiro) sobre o banco real, via shim.js.
+"use strict";
+const { chromium } = require("playwright");
+const { execFileSync } = require("child_process");
+const fs = require("fs");
+
+const B = "http://127.0.0.1:8790/";
+const SUPA_JS = fs.readFileSync(__dirname + "/../../site/supabase.js");
+const DIA = process.argv[2]; // terça da semana que vem (YYYY-MM-DD)
+const SHOTS = process.argv[3];
+const res = [];
+const ok = (nome, cond, det = "") => { res.push(!!cond); console.log((cond ? "PASSOU " : "FALHOU ") + nome + (det ? ` → ${det}` : "")); };
+const sql = (q) => execFileSync("psql", ["-h", "/var/tmp/pgtest", "-p", "5499", "-U", "postgres", "-X", "-q", "-At", "-c", q], { encoding: "utf8" }).trim();
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function contexto(b, opts = {}) {
+  const c = await b.newContext({ viewport: { width: opts.w || 390, height: opts.h || 844 }, isMobile: opts.w ? opts.w < 800 : true, hasTouch: true,
+    colorScheme: opts.escuro ? "dark" : "light", extraHTTPHeaders: { "x-teste-ip": opts.ip || "200.1.1." + Math.floor(Math.random() * 250) } });
+  await c.route("https://cdn.jsdelivr.net/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", body: SUPA_JS }));
+  await c.route("https://fonts.googleapis.com/**", (r) => r.fulfill({ status: 200, contentType: "text/css", body: "" }));
+  return c;
+}
+async function pagina(c) {
+  const pg = await c.newPage();
+  pg.erros = []; pg.csp = [];
+  pg.on("pageerror", (e) => pg.erros.push(String(e)));
+  pg.on("console", (m) => { const t = m.text(); if (/Content Security Policy|Refused to/.test(t)) pg.csp.push(t); else if (m.type() === "error" && !/Failed to load resource|WebSocket|realtime/i.test(t)) pg.erros.push(t); });
+  pg.on("dialog", (d) => { pg.erros.push("DIALOGO: " + d.message()); d.dismiss(); });
+  return pg;
+}
+
+async function escolher(pg, servico, hora) {
+  await pg.goto(B + "index.html"); await pg.waitForSelector(".servico");
+  await pg.locator(".servico", { hasText: servico }).first().click();
+  await pg.waitForSelector(`[data-dia="${DIA}"]`, { state: "attached" });
+  await pg.locator(`[data-dia="${DIA}"]`).click();
+  await pg.waitForTimeout(500);
+  for (let i = 0; i < 4 && !(await pg.locator("button.horario", { hasText: hora }).count()); i++) {
+    const abas = pg.locator(".aba"); if (!(await abas.count())) break;
+    await abas.nth(i % (await abas.count())).click(); await pg.waitForTimeout(200);
+  }
+  await pg.locator("button.horario", { hasText: hora }).first().click();
+}
+async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fill("#tel", ""); await pg.type("#tel", tel); }
+
+(async () => {
+  const b = await chromium.launch();
+
+  console.log("===== CLIENTE =====");
+  let c = await contexto(b); let pg = await pagina(c);
+  await pg.goto(B + "index.html"); await pg.waitForSelector(".servico");
+  ok("tela do cliente carrega os serviços do banco", (await pg.locator(".servico").count()) === 5);
+
+  // XSS pelo nome (aparece depois na agenda do barbeiro)
+  const XSS = `<img src=x onerror="window.__xss=1">Zé`;
+  await escolher(pg, "Corte", "09:00"); await dados(pg, XSS, "37988776655");
+  await pg.locator("#agendar").dblclick(); // duplo toque
+  await pg.waitForSelector(".titulo-ok", { timeout: 8000 });
+  ok("agendamento pelo site conclui", (await pg.textContent(".titulo-ok")).includes("Horário marcado"));
+  ok("duplo toque no Agendar cria só 1 horário", sql("select count(*) from agendamentos where cliente_tel='5537988776655'") === "1");
+  ok("nome com código HTML não executa (cliente)", !(await pg.evaluate(() => window.__xss)));
+  ok("nome gravado como texto puro", sql("select cliente_nome from agendamentos where cliente_tel='5537988776655'") === XSS);
+  const token = sql("select token from agendamentos where cliente_tel='5537988776655'");
+  const linkWpp = await pg.getAttribute("a.wpp", "href");
+  ok("botão do WhatsApp leva a mensagem pronta para a barbearia", /^https:\/\/wa\.me\/55\d+\?text=/.test(linkWpp || ""), (linkWpp || "").slice(0, 40));
+  ok("sem erros de JavaScript nem bloqueios de CSP no fluxo do cliente", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  if (SHOTS) await pg.screenshot({ path: SHOTS + "/cliente-sucesso.png", fullPage: true });
+  await c.close();
+
+  // Dois clientes, mesmo horário, mesmo instante, em celulares diferentes
+  const c1 = await contexto(b, { ip: "200.2.2.1" }), c2 = await contexto(b, { ip: "200.2.2.2" });
+  const p1 = await pagina(c1), p2 = await pagina(c2);
+  await escolher(p1, "Corte", "10:00"); await dados(p1, "Primeiro", "37911112222");
+  await escolher(p2, "Corte", "10:00"); await dados(p2, "Segundo", "37933334444");
+  await Promise.all([p1.click("#agendar"), p2.click("#agendar")]);
+  await espera(2500);
+  const s1 = await p1.locator(".titulo-ok").count(), s2 = await p2.locator(".titulo-ok").count();
+  const errTxt = (await p1.locator("#erro").textContent()) + (await p2.locator("#erro").textContent());
+  ok("2 celulares no mesmo horário: só 1 consegue", s1 + s2 === 1, `sucessos=${s1 + s2}`);
+  ok("o outro vê aviso claro de horário ocupado", /acabou de ser ocupado/.test(errTxt), errTxt.trim().slice(0, 80));
+  ok("o horário ocupado some da lista do perdedor", !(await (s1 ? p2 : p1).locator("button.horario", { hasText: "10:00" }).count()));
+  await c1.close(); await c2.close();
+
+  c = await contexto(b); pg = await pagina(c);
+  await escolher(pg, "Corte", "11:00"); await dados(pg, "Tel Ruim", "3799");
+  ok("telefone incompleto deixa o botão desativado", await pg.locator("#agendar").isDisabled());
+  await dados(pg, "R", "37988881111");
+  ok("nome de 1 letra deixa o botão desativado", await pg.locator("#agendar").isDisabled());
+  // robô preenchendo o campo-armadilha
+  await dados(pg, "Robo Spam", "37977771111");
+  await pg.evaluate(() => { document.querySelector(".armadilha").value = "empresa x"; });
+  await pg.click("#agendar"); await pg.waitForTimeout(800);
+  ok("robô (campo-armadilha) vê sucesso falso e nada é gravado", (await pg.locator(".titulo-ok").count()) === 1 && sql("select count(*) from agendamentos where cliente_tel='5537977771111'") === "0");
+  // Ataque direto pela API com a chave pública: ler a tabela
+  const leitura = await pg.evaluate(async () => { const r = await sb.from("agendamentos").select("*"); return r.error ? r.error.message : "LEU " + r.data.length; });
+  ok("visitante não lê agendamentos pela API", /permission denied/.test(leitura), leitura);
+  const rpcAdmin = await pg.evaluate(async () => { const r = await sb.rpc("relatorio", { p_ini: "2026-01-01", p_fim: "2026-12-31" }); return r.error ? r.error.message : "LEU"; });
+  ok("visitante não chama relatório do barbeiro", /permission denied/.test(rpcAdmin), rpcAdmin);
+  // Sessão forjada no navegador (JWT sem assinatura válida seria barrado pelo Supabase; aqui testamos a RLS com usuário logado não-barbeiro)
+  await c.close();
+
+  console.log("===== LINK DO CLIENTE (meu-horario) =====");
+  c = await contexto(b); pg = await pagina(c);
+  await pg.goto(B + "meu-horario.html?t=" + token); await pg.waitForSelector(".cartao");
+  ok("link mostra o horário", (await pg.textContent(".cartao")).includes("09:00"));
+  ok("link mostra só o primeiro nome, como texto", (await pg.textContent(".titulo-ok")).includes("<img") && !(await pg.evaluate(() => window.__xss)));
+  await pg.goto(B + "meu-horario.html?t=abc"); await pg.waitForSelector(".vazio");
+  ok("link adulterado: aviso de link inválido", (await pg.textContent(".vazio")).includes("inválido"));
+  await pg.goto(B + "meu-horario.html?t=00000000-0000-4000-8000-000000000000"); await pg.waitForSelector(".vazio");
+  ok("token inventado não mostra nada", (await pg.textContent(".vazio")).includes("Não encontramos"));
+  // Remarcar
+  await pg.goto(B + "meu-horario.html?t=" + token); await pg.waitForSelector(".cartao");
+  const btnRem = pg.locator("button", { hasText: /Remarcar/ }).first();
+  if (await btnRem.count()) {
+    await btnRem.click(); await pg.waitForTimeout(400);
+    const d = pg.locator(`[data-dia="${DIA}"]`); if (await d.count()) await d.click();
+    await pg.waitForTimeout(600);
+    for (let i = 0; i < 3 && !(await pg.locator("button.horario", { hasText: "14:00" }).count()); i++) { const ab = pg.locator(".aba"); if (await ab.count()) await ab.nth(1).click(); await pg.waitForTimeout(200); }
+    await pg.locator("button.horario", { hasText: "14:00" }).first().click();
+    const conf = pg.locator("button", { hasText: /^Mudar para/ }).last(); await conf.click(); await pg.waitForTimeout(1200);
+    ok("cliente remarca pelo link", sql(`select to_char(inicio at time zone 'America/Sao_Paulo','HH24:MI') from agendamentos where token='${token}'`) === "14:00");
+    ok("horário antigo (09:00) volta a ficar livre", sql(`select exists(select 1 from horarios_livres(1,'${DIA}') where hora='09:00')`) === "t");
+  } else ok("botão Remarcar presente", false);
+  // Cancelar
+  await pg.goto(B + "meu-horario.html?t=" + token); await pg.waitForSelector(".cartao");
+  await pg.locator("button", { hasText: "Cancelar horário" }).first().click(); await pg.waitForTimeout(300);
+  await pg.locator("button", { hasText: "Sim, cancelar" }).first().click(); await pg.waitForTimeout(1200);
+  ok("cliente cancela pelo link", sql(`select status from agendamentos where token='${token}'`) === "cancelado");
+  ok("sem erros de JavaScript/CSP no link do cliente", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  await c.close();
+
+  // Deixa um agendamento com nome malicioso ativo para o teste do barbeiro
+  sql(`update agendamentos set status='marcado', remarcacoes=0 where token='${token}'`);
+
+  console.log("===== BARBEIRO =====");
+  c = await contexto(b); pg = await pagina(c);
+  await pg.goto(B + "barbeiro.html"); await pg.waitForSelector("#email");
+  ok("agenda sem login pede e-mail e senha", await pg.locator("#senha").isVisible());
+  await pg.fill("#email", "barbeiro@teste.com"); await pg.fill("#senha", "errada"); await pg.click("button[type=submit]"); await pg.waitForTimeout(500);
+  ok("senha errada: mensagem clara", (await pg.textContent(".erro")).includes("incorretos"));
+  await pg.fill("#email", "intruso@teste.com"); await pg.fill("#senha", "senha-forte-123"); await pg.click("button[type=submit]"); await pg.waitForTimeout(900);
+  ok("conta logada que não é barbeiro é barrada", (await pg.textContent(".erro")).includes("não tem acesso") && (await pg.locator("#nav").isHidden()));
+  await pg.fill("#email", "barbeiro@teste.com"); await pg.fill("#senha", "senha-forte-123"); await pg.click("button[type=submit]");
+  await pg.waitForSelector("#nav:not([hidden])", { timeout: 5000 });
+  await pg.waitForTimeout(600);
+  const dia = pg.locator(`[data-dia="${DIA}"]`); if (await dia.count()) { await dia.click(); await pg.waitForTimeout(900); }
+  const agenda = await pg.textContent("#app");
+  ok("barbeiro vê o agendamento do cliente na agenda", agenda.includes("Primeiro") || agenda.includes("Segundo"));
+  ok("nome malicioso aparece como texto na agenda (sem XSS)", agenda.includes("<img src=x") && !(await pg.evaluate(() => window.__xss)));
+  if (SHOTS) await pg.screenshot({ path: SHOTS + "/barbeiro-agenda.png", fullPage: true });
+  // Fechar atendimento com desconto
+  const item = pg.locator(".item", { hasText: "Primeiro" }).or(pg.locator(".item", { hasText: "Segundo" })).first();
+  await item.locator("button.concluir").click(); await pg.waitForTimeout(300);
+  const campoValor = pg.locator("input[id^=valor-]"); await campoValor.fill("55");
+  ok("fechamento mostra o desconto calculado", /Desconto de R\$\s?5,00/.test(await pg.textContent("#app")));
+  await pg.locator(".chip", { hasText: "Pix" }).click();
+  await pg.locator("button.btn", { hasText: /Confirmar|Salvar|Concluir/ }).first().click(); await pg.waitForTimeout(900);
+  ok("valor cobrado e forma de pagamento gravados", sql(`select valor_cobrado_centavos||'/'||forma_pagamento from agendamentos where status='concluido' and cliente_nome in ('Primeiro','Segundo')`) === "5500/pix");
+  ok("sem erros de JavaScript/CSP na agenda", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  for (const tela of ["gestao.html", "ajustes.html"]) {
+    pg.erros.length = 0; pg.csp.length = 0;
+    await pg.goto(B + tela); await pg.waitForTimeout(1500);
+    ok(`${tela} abre logado, sem erros de JavaScript/CSP`, !(await pg.locator("#email").count()) && !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+    if (SHOTS) await pg.screenshot({ path: `${SHOTS}/${tela}.png`, fullPage: true });
+  }
+  await c.close();
+
+  console.log("===== LAYOUT =====");
+  for (const [w, h] of [[320, 568], [390, 844], [768, 1024], [1366, 768]]) {
+    c = await contexto(b, { w, h }); pg = await pagina(c);
+    const largos = [];
+    for (const t of ["index.html", "barbeiro.html", "meu-horario.html?t=" + token, "privacidade.html"]) {
+      await pg.goto(B + t); await pg.waitForTimeout(700);
+      const sw = await pg.evaluate(() => document.documentElement.scrollWidth); if (sw > w) largos.push(`${t}=${sw}`);
+    }
+    ok(`sem rolagem lateral em ${w}px`, !largos.length, largos.join(", "));
+    await c.close();
+  }
+
+  await b.close();
+  const f = res.filter((x) => !x).length;
+  console.log(`\nTOTAL: ${res.length - f} passaram, ${f} falharam`);
+  process.exit(f ? 1 : 0);
+})().catch((e) => { console.error("ERRO NO TESTE:", e.message); process.exit(2); });

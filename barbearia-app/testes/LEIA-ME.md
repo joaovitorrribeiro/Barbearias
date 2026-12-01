@@ -7,6 +7,16 @@
 - `t-auditoria.sql`: 24 verificações da auditoria de 23/11 (permissões explícitas nas tabelas, o barbeiro continua fazendo tudo, limite por conexão no agendamento e na fila de espera, capacidade da agenda com equipe e datas especiais, robôs do WhatsApp).
 - `t-correcoes.sql`: correções da rodada de testes (telefone com zero, nome com caracteres invisíveis, limite por conexão, lembretes em horário decente, exclusão de dados).
 - `t-telas.py`: 35 verificações das telas no navegador (7 tamanhos de tela, ataques pelo nome do cliente, entradas inválidas, duplo toque, acessibilidade, modo escuro), rodando sobre a demonstração.
+- `t-concorrencia.sh`: 13 verificações de operações simultâneas (30 celulares no mesmo horário, limite por telefone com pedidos ao mesmo tempo, bloqueio x agendamento, "qualquer profissional", remarcar x agendar, cancelar x remarcar, robôs de envio em paralelo, força bruta no código).
+- `e2e/rodar.sh`: 37 verificações das telas no navegador sobre o banco real (cliente, link do cliente e barbeiro; XSS pelo nome, duplo toque, 2 celulares no mesmo horário, login de conta sem acesso, fechamento com desconto, CSP do `vercel.json` ativa, 4 larguras de tela). O `e2e/shim.js` faz o papel do Supabase localmente, com os mesmos papéis (anon/authenticated) e a mesma RLS. Substitui o `t-telas.py`, que depende de uma pasta de demonstração que não veio no projeto.
 - `banco.sh`: sobe um Postgres local imitando o Supabase e carrega schema, gestão e melhorias para rodar os testes do banco.
 
 Cada linha dos testes do banco imprime PASSOU ou FALHOU.
+
+Ordem para rodar tudo (cada arquivo SQL num banco recém-criado):
+
+```bash
+for t in seguranca regras correcoes melhorias codigo auditoria; do testes/banco.sh; testes/banco.sh sql testes/t-$t.sql | grep -c PASSOU; done
+testes/banco.sh && testes/t-concorrencia.sh
+testes/banco.sh && testes/e2e/rodar.sh
+```
