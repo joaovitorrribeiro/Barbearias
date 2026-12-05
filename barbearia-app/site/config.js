@@ -5,8 +5,8 @@
 // NUNCA coloque aqui a chave "service_role".
 // =============================================================
 window.APP_CONFIG = {
-  SUPABASE_URL: "https://SEU-PROJETO.supabase.co",
-  SUPABASE_ANON_KEY: "COLE-AQUI-A-CHAVE-ANON",
+  SUPABASE_URL: "https://eutsmurjhqsftkaqliih.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_nxAKQIFRQJM3D6cA7bLlsA_AoLyljRA",
 
   // false = WhatsApp ainda manual: o site mostra botões que abrem o WhatsApp
   //         com a mensagem pronta.
@@ -16,7 +16,7 @@ window.APP_CONFIG = {
   // Anti-robô (Cloudflare Turnstile). Chave do SITE (pública), do painel da Cloudflare.
   // Vazio = desligado (agenda direto no banco, como antes).
   // Preenchida = agendar passa pela função /api/agendar (README, Etapa 4).
-  TURNSTILE_SITE_KEY: "",
+  TURNSTILE_SITE_KEY: "0x4AAAAAAGgk9vDO03s5pwjm",
 
   // Identidade do cliente (logo, ícones e cores ficam na pasta marca/)
   MARCA: {
