@@ -5,8 +5,8 @@
 // NUNCA coloque aqui a chave "service_role".
 // =============================================================
 window.APP_CONFIG = {
-  SUPABASE_URL: "https://SEU-PROJETO.supabase.co",
-  SUPABASE_ANON_KEY: "COLE-AQUI-A-CHAVE-ANON",
+  SUPABASE_URL: "https://eutsmurjhqsftkaqliih.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_nxAKQIFRQJM3D6cA7bLlsA_AoLyljRA",
 
   // false = WhatsApp ainda manual: o site mostra botões que abrem o WhatsApp
   //         com a mensagem pronta.
