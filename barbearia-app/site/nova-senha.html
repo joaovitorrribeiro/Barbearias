@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0E0E0E">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Nova senha · Rollian Denis</title>
+  <link rel="icon" href="marca/icone.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="marca/tema.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="wrap">
+      <h1 class="marca"><img class="marca-icone" src="marca/logo.svg" alt="" width="14" height="38"><span class="marca-texto">Nova senha<small data-marca-nome>Rollian Denis</small></span></h1>
+    </div>
+  </header>
+  <main class="wrap" id="app">
+    <section>
+      <h2>Criar nova senha</h2>
+      <form class="form" id="form">
+        <div class="campo"><label for="s1">Nova senha (mínimo 10 caracteres)</label><input id="s1" type="password" autocomplete="new-password" minlength="10" required></div>
+        <div class="campo"><label for="s2">Repita a nova senha</label><input id="s2" type="password" autocomplete="new-password" minlength="10" required></div>
+        <div class="erro" id="erro" role="alert" hidden></div>
+        <button class="btn" type="submit" id="salvar">Salvar nova senha</button>
+      </form>
+    </section>
+  </main>
+  <script src="supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="comum.js"></script>
+  <script src="nova-senha.js"></script>
+</body>
+</html>
