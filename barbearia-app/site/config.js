@@ -16,7 +16,7 @@ window.APP_CONFIG = {
   // Anti-robô (Cloudflare Turnstile). Chave do SITE (pública), do painel da Cloudflare.
   // Vazio = desligado (agenda direto no banco, como antes).
   // Preenchida = agendar passa pela função /api/agendar (README, Etapa 4).
-  TURNSTILE_SITE_KEY: "",
+  TURNSTILE_SITE_KEY: "0x4AAAAAAGgk9vDO03s5pwjm",
 
   // Identidade do cliente (logo, ícones e cores ficam na pasta marca/)
   MARCA: {
