@@ -10,7 +10,12 @@ const DIA = process.argv[2]; // terça da semana que vem (YYYY-MM-DD)
 const SHOTS = process.argv[3];
 const res = [];
 const TURNSTILE = !!process.env.SHIM_TURNSTILE_SITE;
-const PROXY = TURNSTILE && (process.env.HTTPS_PROXY || process.env.https_proxy);
+const FALSO = !!process.env.SHIM_TURNSTILE_FALSO; // Turnstile simulado (--reconhecer)
+const PROXY = TURNSTILE && !FALSO && (process.env.HTTPS_PROXY || process.env.https_proxy);
+// Imita o widget do Turnstile: gera um token "falso-N" logo depois de montar e a cada reset
+const TURNSTILE_FALSO_JS = `window.turnstile = (() => { let n = 0, o = null;
+  const gerar = () => setTimeout(() => o && o.callback("falso-" + (++n)), 80);
+  return { render(el, opcoes) { o = opcoes; gerar(); return 1; }, reset() { gerar(); }, remove() { o = null; } }; })();`;
 const ok = (nome, cond, det = "") => { res.push(!!cond); console.log((cond ? "PASSOU " : "FALHOU ") + nome + (det ? ` → ${det}` : "")); };
 const sql = (q) => execFileSync("psql", ["-h", "/var/tmp/pgtest", "-p", "5499", "-U", "postgres", "-X", "-q", "-At", "-c", q], { encoding: "utf8" }).trim();
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,6 +24,7 @@ async function contexto(b, opts = {}) {
   const c = await b.newContext({ ignoreHTTPSErrors: !!PROXY, viewport: { width: opts.w || 390, height: opts.h || 844 }, isMobile: opts.w ? opts.w < 800 : true, hasTouch: true,
     colorScheme: opts.escuro ? "dark" : "light", extraHTTPHeaders: { "x-teste-ip": opts.ip || "200.1.1." + Math.floor(Math.random() * 250) } });
   await c.route("https://cdn.jsdelivr.net/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", body: SUPA_JS }));
+  if (FALSO) await c.route("https://challenges.cloudflare.com/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", body: TURNSTILE_FALSO_JS }));
   await c.route("https://fonts.googleapis.com/**", (r) => r.fulfill({ status: 200, contentType: "text/css", body: "" }));
   return c;
 }
@@ -47,6 +53,7 @@ async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fil
 
 (async () => {
   const b = await chromium.launch(PROXY ? { proxy: { server: PROXY, bypass: "127.0.0.1,localhost" } } : {});
+  if (FALSO) { await reconhecer(b); return fim(b); }
   if (TURNSTILE) { await antiRobo(b); return fim(b); }
 
   console.log("===== CLIENTE =====");
@@ -211,6 +218,94 @@ async function antiRobo(b) {
   const sw = await p2.evaluate(() => document.documentElement.scrollWidth);
   ok("sem rolagem lateral em 320px com o Turnstile", sw <= 320, String(sw));
   await c2.close();
+}
+
+
+async function reconhecer(b) {
+  console.log("===== RECONHECER O CLIENTE PELO CELULAR (Turnstile simulado) =====");
+  sql("update config set exigir_verificacao = true, max_agendamentos_por_tel = 10"); // vários horários para o mesmo número
+  const TEL = "37966665555";
+  const visivel = (pg, sel) => pg.locator(sel).isVisible();
+  const esperarConsulta = (pg) => pg.waitForFunction(() => {
+    const ola = document.querySelector(".reconhecido"), nome = document.getElementById("nome");
+    return (ola && !ola.hidden) || (nome && nome.offsetParent !== null);
+  }, null, { timeout: 10000 }).catch(() => {});
+  const respostas = (pg) => { const lista = []; pg.on("response", async (r) => { if (r.url().includes("/api/agendar")) lista.push(await r.text().catch(() => "")); }); return lista; };
+
+  // 1ª vez: celular primeiro, depois o nome
+  let c = await contexto(b, { ip: "189.10.0.1" }); let pg = await pagina(c);
+  await escolher(pg, "Corte", "09:00");
+  ok("antes do celular, o campo do nome fica escondido", !(await visivel(pg, "#nome")));
+  const ordem = await pg.evaluate(() => { const t = document.getElementById("tel"), n = document.getElementById("nome"); return !!(t.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING); });
+  ok("WhatsApp vem antes do nome na tela", ordem);
+  await pg.type("#tel", TEL); await esperarConsulta(pg);
+  ok("número novo: aparece o campo do nome", await visivel(pg, "#nome"));
+  ok("número novo: sem \"Olá de novo\"", !(await visivel(pg, ".reconhecido")));
+  await pg.fill("#nome", "Maria Aparecida Souza");
+  await pg.click("#agendar"); await pg.waitForSelector(".titulo-ok", { timeout: 15000 }).catch(() => {});
+  ok("1º agendamento passa", (await pg.locator(".titulo-ok").count()) === 1, (await pg.locator("#erro").textContent()) || "");
+  ok("sem erros de JavaScript (1ª vez)", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 300));
+  await c.close();
+
+  // Outro celular (sem nada salvo): reconhece pelo número
+  c = await contexto(b, { ip: "189.10.0.2" }); pg = await pagina(c);
+  const vistas = respostas(pg);
+  await escolher(pg, "Corte", "10:00");
+  await pg.type("#tel", TEL); await esperarConsulta(pg);
+  ok("outro aparelho: mostra \"Olá de novo, Maria S.!\"", ((await pg.locator(".reconhecido").textContent()) || "").includes("Olá de novo, Maria S.!"));
+  ok("reconhecido: o campo do nome some", !(await visivel(pg, "#nome")));
+  ok("reconhecido: botão Agendar liberado sem digitar o nome", !(await pg.locator("#agendar").isDisabled()));
+  await pg.click("#agendar"); await pg.waitForSelector(".titulo-ok", { timeout: 15000 }).catch(() => {});
+  ok("agenda reconhecido", (await pg.locator(".titulo-ok").count()) === 1, (await pg.locator("#erro").textContent()) || "");
+  ok("banco grava o nome completo que já conhecia", sql(`select string_agg(cliente_nome, ',' order by inicio) from agendamentos where cliente_tel = '55${TEL}'`) === "Maria Aparecida Souza,Maria Aparecida Souza");
+  ok("o nome completo nunca chegou ao navegador", vistas.length >= 2 && !vistas.some((t) => t.includes("Aparecida")), vistas.join(" | ").slice(0, 200));
+  const wa = await pg.locator("a.wpp").getAttribute("href").catch(() => "");
+  ok("mensagem do WhatsApp usa o nome mascarado", decodeURIComponent(wa || "").includes("Maria S.") && !decodeURIComponent(wa || "").includes("Aparecida"));
+  // Mesmo aparelho, novo agendamento: já lembra sem consultar de novo
+  const antes = vistas.length;
+  await pg.locator("button", { hasText: "Fazer outro agendamento" }).click();
+  await pg.waitForTimeout(800);
+  ok("mesmo aparelho: já mostra o \"Olá de novo\" sem consultar", ((await pg.locator(".reconhecido").textContent()) || "").includes("Maria S.") && vistas.length === antes);
+  ok("sem erros de JavaScript (reconhecido)", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 300));
+  await c.close();
+
+  // "Não é você?": digita outro nome
+  c = await contexto(b, { ip: "189.10.0.3" }); pg = await pagina(c);
+  await escolher(pg, "Corte", "11:00");
+  await pg.type("#tel", TEL); await esperarConsulta(pg);
+  await pg.locator(".reconhecido button").click();
+  ok("\"Não é você?\": volta o campo do nome, vazio", (await visivel(pg, "#nome")) && (await pg.inputValue("#nome")) === "" && !(await visivel(pg, ".reconhecido")));
+  ok("\"Não é você?\": sem nome, botão desativado", await pg.locator("#agendar").isDisabled());
+  await pg.fill("#nome", "Pedro Lima");
+  await pg.click("#agendar"); await pg.waitForSelector(".titulo-ok", { timeout: 15000 }).catch(() => {});
+  ok("agenda com o nome digitado", (await pg.locator(".titulo-ok").count()) === 1 && sql(`select cliente_nome from agendamentos where cliente_tel = '55${TEL}' order by criado_em desc limit 1`) === "Pedro Lima", (await pg.locator("#erro").textContent()) || "");
+  await c.close();
+
+  // Trocar o número depois de reconhecido: some o "Olá"
+  c = await contexto(b, { ip: "189.10.0.4" }); pg = await pagina(c);
+  await escolher(pg, "Barba", "14:00");
+  await pg.type("#tel", TEL); await esperarConsulta(pg);
+  ok("reconhece com o nome mais recente (Pedro L.)", ((await pg.locator(".reconhecido").textContent()) || "").includes("Pedro L."));
+  await pg.press("#tel", "Backspace");
+  ok("ao mexer no número, o \"Olá\" some", !(await visivel(pg, ".reconhecido")));
+  await c.close();
+
+  // Limite de consultas estourado: segue pedindo o nome, sem travar
+  sql(`insert into consultas_cliente (ip_hash) select encode(sha256(convert_to('189.10.0.5:barbearia', 'UTF8')), 'hex') from generate_series(1, 10)`);
+  c = await contexto(b, { ip: "189.10.0.5" }); pg = await pagina(c);
+  await escolher(pg, "Corte", "15:00");
+  await pg.type("#tel", TEL); await esperarConsulta(pg);
+  ok("limite estourado: não revela o nome e pede para digitar", (await visivel(pg, "#nome")) && !(await visivel(pg, ".reconhecido")));
+  ok("sem erros de JavaScript (limite)", !pg.erros.length, pg.erros.join(" | ").slice(0, 300));
+  await c.close();
+
+  // 320px
+  c = await contexto(b, { w: 320, h: 640, ip: "189.10.0.6" }); pg = await pagina(c);
+  await escolher(pg, "Corte", "16:00"); await pg.type("#tel", TEL); await esperarConsulta(pg);
+  const sw = await pg.evaluate(() => document.documentElement.scrollWidth);
+  ok("sem rolagem lateral em 320px com o \"Olá de novo\"", sw <= 320, String(sw));
+  if (SHOTS) { await pg.locator(".reconhecido").scrollIntoViewIfNeeded(); await pg.screenshot({ path: SHOTS + "/reconhecido-320.png" }); }
+  await c.close();
 }
 
 async function fim(b) {
