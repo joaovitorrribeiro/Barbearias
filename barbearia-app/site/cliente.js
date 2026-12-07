@@ -1,4 +1,6 @@
-// Tela do cliente: serviço, profissional, dia e horário, nome e WhatsApp.
+// Tela do cliente: serviço, profissional, dia e horário, WhatsApp e nome.
+// Com o anti-robô ligado, quem já agendou é reconhecido pelo WhatsApp ("Olá de novo, João S.!")
+// e não precisa digitar o nome (o servidor usa o nome que já conhece).
 // Também é a página da barbearia: contato, Instagram, mapa, horário e pagamento.
 "use strict";
 
@@ -9,11 +11,13 @@ const botao = document.getElementById("agendar");
 const caixaErro = document.getElementById("erro");
 
 const st = { info: null, servico: null, prof: null, dia: null, hora: null, enviando: false,
-  pedidoHorarios: 0, pedidoProximos: 0, diaAutomatico: true, filaFeita: {} };
+  pedidoHorarios: 0, pedidoProximos: 0, diaAutomatico: true, filaFeita: {},
+  reconhecido: null, consultado: null, pedidoConsulta: 0, timerConsulta: null };
 const semAnimacao = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const levarAte = (no) => { if (no) no.scrollIntoView({ behavior: semAnimacao() ? "auto" : "smooth", block: "start" }); };
 let secaoDias, secaoDados, secaoProf;
 let secServicos, secProf, secDias, secHorarios, campoNome, campoTel, armadilha, campoRetorno, caixaRobo;
+let blocoNome, caixaOla, textoOla, notaConsulta, limparSalvo;
 
 function mostrarErro(texto) { caixaErro.textContent = texto || ""; caixaErro.hidden = !texto; }
 const servicoAtual = () => st.info.servicos.find((s) => s.id === st.servico);
@@ -85,18 +89,31 @@ function montar() {
   secHorarios = el("div", { "aria-live": "polite" });
   campoNome = el("input", { id: "nome", name: "nome", autocomplete: "name", maxlength: "60", placeholder: "Como podemos te chamar?", oninput: atualizarBarra });
   campoTel = el("input", { id: "tel", name: "tel", type: "tel", inputmode: "numeric", autocomplete: "tel-national", placeholder: "(37) 9 9999-9999",
-    oninput: (e) => { e.target.value = mascaraTel(e.target.value); atualizarBarra(); } });
+    oninput: (e) => { e.target.value = mascaraTel(e.target.value); telMudou(); } });
   caixaRobo = el("div", { class: "anti-robo" });
   armadilha = el("input", { class: "armadilha", name: "empresa", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
   // Convite de retorno só com consentimento explícito (LGPD): começa desmarcado
   campoRetorno = el("input", { id: "retorno", type: "checkbox", class: "check" });
 
   const salvo = ler("cliente", null);
-  const limparSalvo = el("button", { type: "button", class: "link-simples", hidden: !salvo, onclick: () => {
+  limparSalvo = el("button", { type: "button", class: "link-simples", hidden: !salvo, onclick: () => {
     try { localStorage.removeItem("cliente"); } catch (_) {}
-    campoNome.value = ""; campoTel.value = ""; limparSalvo.hidden = true; campoNome.focus(); atualizarBarra();
+    campoNome.value = ""; campoTel.value = ""; limparSalvo.hidden = true;
+    st.reconhecido = null; st.consultado = null; telMudou(); campoTel.focus();
   } }, "Não é você? Limpar dados");
-  if (salvo) { campoNome.value = salvo.nome || ""; campoTel.value = mascaraTel(salvo.tel || ""); campoRetorno.checked = !!salvo.retorno; }
+  // Reconhecido pelo WhatsApp: mostra só o nome mascarado e esconde o campo do nome
+  textoOla = el("b");
+  caixaOla = el("div", { class: "aviso-ok reconhecido", role: "status", hidden: true }, textoOla,
+    el("span", { text: "Não precisa digitar o nome de novo." }),
+    el("button", { type: "button", class: "link-simples", onclick: naoSouEu }, "Não é você? Digitar seu nome"));
+  notaConsulta = el("p", { class: "nota", hidden: true, text: "Procurando seu cadastro…" });
+  blocoNome = el("div", { class: "campo" }, el("label", { for: "nome", text: "Nome" }), campoNome);
+  if (salvo) {
+    campoTel.value = mascaraTel(salvo.tel || ""); campoRetorno.checked = !!salvo.retorno;
+    if (salvo.apelido) st.reconhecido = { tel: digitosTel(salvo.tel), apelido: salvo.apelido };
+    else campoNome.value = salvo.nome || "";
+    st.consultado = digitosTel(salvo.tel);
+  }
 
   let n = 1;
   const titulo = (t) => el("h2", { text: `${n++}. ${t}` });
@@ -106,8 +123,10 @@ function montar() {
     secaoDias = el("section", {}, titulo("Dia e horário"), secDias, secHorarios),
     secaoDados = el("section", {}, titulo("Seus dados"),
       el("div", { class: "form" },
-        el("div", { class: "campo" }, el("label", { for: "nome", text: "Nome" }), campoNome),
         el("div", { class: "campo" }, el("label", { for: "tel", text: "WhatsApp com DDD" }), campoTel),
+        notaConsulta,
+        caixaOla,
+        blocoNome,
         limparSalvo,
         armadilha,
         caixaRobo,
@@ -123,7 +142,52 @@ function montar() {
   desenharDias();
   desenharHorarios();
   barra.hidden = false;
+  mostrarNome();
+}
+
+// ---------- Reconhecer o cliente pelo WhatsApp ----------
+const consultaLigada = () => !!antiRobo;
+const ehReconhecido = () => !!st.reconhecido && st.reconhecido.tel === digitosTel(campoTel.value);
+const nomeDoCliente = () => (ehReconhecido() ? st.reconhecido.apelido : campoNome.value.trim());
+const nomeOk = () => ehReconhecido() || campoNome.value.trim().length >= 2;
+
+// O campo do nome aparece depois do WhatsApp; some quando o cliente foi reconhecido
+function mostrarNome() {
+  const tel = digitosTel(campoTel.value);
+  const reconhecido = ehReconhecido();
+  const esperando = consultaLigada() && telValido(campoTel.value) && st.consultado !== tel;
+  caixaOla.hidden = !reconhecido;
+  if (reconhecido) textoOla.textContent = `Olá de novo, ${st.reconhecido.apelido}!`;
+  notaConsulta.hidden = !esperando;
+  // Sem o anti-robô não há consulta: o nome fica sempre à mostra, como antes
+  blocoNome.hidden = consultaLigada() && (reconhecido || esperando || (!telValido(campoTel.value) && !campoNome.value));
   atualizarBarra();
+}
+
+function telMudou() {
+  clearTimeout(st.timerConsulta);
+  const tel = digitosTel(campoTel.value);
+  if (st.reconhecido && st.reconhecido.tel !== tel) st.reconhecido = null;
+  if (consultaLigada() && telValido(campoTel.value) && st.consultado !== tel) {
+    st.timerConsulta = setTimeout(() => consultarCliente(tel), 400);
+  }
+  mostrarNome();
+}
+
+async function consultarCliente(tel) {
+  const pedido = ++st.pedidoConsulta;
+  const r = await pedidoProtegido("consultar", null, { p_tel: tel });
+  if (pedido !== st.pedidoConsulta || digitosTel(campoTel.value) !== tel) return;
+  st.consultado = tel;
+  // Qualquer falha (internet, limite de consultas): segue pedindo o nome, sem alarde
+  st.reconhecido = !r.error && r.data && r.data.conhecido && r.data.apelido ? { tel, apelido: r.data.apelido } : null;
+  mostrarNome();
+  if (!st.reconhecido && !campoNome.value) campoNome.focus({ preventScroll: true });
+}
+
+function naoSouEu() {
+  st.reconhecido = null; campoNome.value = "";
+  mostrarNome(); campoNome.focus();
 }
 
 function desenharServicos() {
@@ -202,16 +266,16 @@ function semVaga() {
   const erro = el("div", { class: "erro", role: "alert", hidden: true });
   const btn = el("button", { type: "button", class: "btn secundario", onclick: async () => {
     erro.hidden = true;
-    if (campoNome.value.trim().length < 2 || !telValido(campoTel.value)) {
-      erro.textContent = "Preencha seu nome e WhatsApp em \"Seus dados\" e toque de novo aqui.";
-      erro.hidden = false; levarAte(secaoDados); campoNome.focus({ preventScroll: true });
+    if (!nomeOk() || !telValido(campoTel.value)) {
+      erro.textContent = "Preencha seu WhatsApp e nome em \"Seus dados\" e toque de novo aqui.";
+      erro.hidden = false; levarAte(secaoDados); (telValido(campoTel.value) ? campoNome : campoTel).focus({ preventScroll: true });
       return;
     }
     btn.disabled = true;
     const pedir = async (forcar) => {
       const chave = await chaveParaAgendar(forcar);
       if (chave === null) return { cancelou: true };
-      return pedidoProtegido("fila", "entrar_lista_espera", { p_servico: st.servico, p_dia: st.dia, p_nome: campoNome.value,
+      return pedidoProtegido("fila", "entrar_lista_espera", { p_servico: st.servico, p_dia: st.dia, ...dadosNome(),
         p_tel: campoTel.value, p_profissional: st.prof, p_chave: chave ?? null });
     };
     let r = await pedir(false);
@@ -220,7 +284,7 @@ function semVaga() {
     if (r.cancelou) return;
     const { error } = r;
     if (error) { erro.textContent = msgErro(error); erro.hidden = false; return; }
-    guardar("cliente", { nome: campoNome.value.trim(), tel: soDigitos(campoTel.value), retorno: campoRetorno.checked });
+    guardarCliente();
     st.filaFeita[chave] = true;
     preencher(secHorarios, semVaga());
   } }, "Me avise se abrir vaga neste dia");
@@ -260,8 +324,17 @@ async function chaveParaAgendar(forcar) {
   return chaveDoTel(campoTel.value) || await confirmarNumero(campoTel.value);
 }
 
+// Reconhecido: o servidor usa o nome que já conhece (nunca vem do navegador)
+const dadosNome = () => (ehReconhecido() ? { p_nome: null, p_nome_salvo: true } : { p_nome: campoNome.value });
+function guardarCliente() {
+  const base = { tel: soDigitos(campoTel.value), retorno: campoRetorno.checked };
+  guardar("cliente", ehReconhecido() ? { ...base, apelido: st.reconhecido.apelido } : { ...base, nome: campoNome.value.trim() });
+  st.consultado = digitosTel(campoTel.value);
+  if (limparSalvo) limparSalvo.hidden = false;
+}
+
 function pronto() {
-  return st.servico && st.dia && st.hora && campoNome && campoNome.value.trim().length >= 2 && telValido(campoTel.value);
+  return st.servico && st.dia && st.hora && campoNome && nomeOk() && telValido(campoTel.value);
 }
 function atualizarBarra() {
   if (!st.info) return;
@@ -288,7 +361,7 @@ botao.addEventListener("click", async () => {
     const chave = await chaveParaAgendar(forcar);
     if (chave === null) return { cancelou: true };
     return pedidoProtegido("agendar", "criar_agendamento", {
-      p_servico: st.servico, p_dia: st.dia, p_hora: st.hora, p_nome: campoNome.value, p_tel: campoTel.value,
+      p_servico: st.servico, p_dia: st.dia, p_hora: st.hora, ...dadosNome(), p_tel: campoTel.value,
       p_profissional: st.prof, p_aceita_retorno: !!(st.info.retorno && campoRetorno.checked), p_chave: chave ?? null
     });
   };
@@ -304,19 +377,20 @@ botao.addEventListener("click", async () => {
     atualizarBarra();
     return;
   }
-  guardar("cliente", { nome: campoNome.value.trim(), tel: soDigitos(campoTel.value), retorno: campoRetorno.checked });
+  const nome = nomeDoCliente();
+  guardarCliente();
   const meus = ler("meus-horarios", []).filter((m) => new Date(m.inicio) > new Date());
   meus.push({ token: data.token, inicio: data.inicio, servico: data.servico });
   guardar("meus-horarios", meus.slice(-5));
-  telaSucesso(data);
+  telaSucesso(data, false, nome);
 });
 
-function telaSucesso(d, falso) {
+function telaSucesso(d, falso, nome) {
   barra.hidden = true;
   window.scrollTo(0, 0);
   if (falso) { limpar(app).append(el("p", { class: "titulo-ok", text: "Horário marcado" })); return; }
   const prof = d.mostrar_profissional ? d.profissional : null;
-  const a = { ...d, nome: campoNome.value.trim(), tel: campoTel.value, profissional: prof };
+  const a = { ...d, nome: nome || campoNome.value.trim(), tel: campoTel.value, profissional: prof };
   const filhos = [
     el("p", { class: "titulo-ok", text: "Horário marcado" }),
     el("div", { class: "cartao" },

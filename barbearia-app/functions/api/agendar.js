@@ -2,6 +2,8 @@
 // /api/agendar · roda no Cloudflare Pages (Pages Functions)
 // Confere o anti-robô (Cloudflare Turnstile) e só então pede ao banco para
 // agendar ou colocar na fila de espera, informando o IP real do visitante.
+// Também reconhece o cliente pelo celular ("É você, João S.?"): para o navegador
+// vai só o nome mascarado; o nome completo só é usado aqui para gravar o horário.
 //
 // Variáveis no painel do Cloudflare Pages (Settings → Variables and Secrets):
 //   SUPABASE_URL          https://SEU-PROJETO.supabase.co
@@ -23,18 +25,24 @@ const inteiro = (v) => (Number.isInteger(v) && v > 0 && v < 1e6 ? v : null);
 // Só os campos esperados seguem para o banco, com tipo e tamanho conferidos.
 // O IP nunca vem do navegador: é o que o Cloudflare informa.
 function montarPedido(c, ip) {
+  if (c.acao === "consultar") {
+    const tel = texto(c.p_tel, 30);
+    return tel ? { funcao: "cliente_pelo_tel_verificado", args: { p_tel: tel, p_ip: ip, p_contar: true } } : null;
+  }
+  // nome_salvo: o cliente confirmou "sou eu" e o servidor usa o nome que o banco já conhece
+  const nomeSalvo = c.p_nome_salvo === true;
   const comum = {
     p_servico: inteiro(c.p_servico), p_dia: DIA.test(c.p_dia ?? "") ? c.p_dia : null,
-    p_nome: texto(c.p_nome, 200), p_tel: texto(c.p_tel, 30),
+    p_nome: nomeSalvo ? null : texto(c.p_nome, 200), p_tel: texto(c.p_tel, 30),
     p_profissional: c.p_profissional == null ? null : inteiro(c.p_profissional),
     p_chave: c.p_chave == null ? null : UUID.test(c.p_chave) ? c.p_chave : undefined,
     p_ip: ip,
   };
-  if (!comum.p_servico || !comum.p_dia || comum.p_nome == null || comum.p_tel == null || comum.p_chave === undefined
+  if (!comum.p_servico || !comum.p_dia || (comum.p_nome == null && !nomeSalvo) || comum.p_tel == null || comum.p_chave === undefined
       || (c.p_profissional != null && !comum.p_profissional)) return null;
-  if (c.acao === "fila") return { funcao: "entrar_lista_espera_verificado", args: comum };
+  if (c.acao === "fila") return { funcao: "entrar_lista_espera_verificado", args: comum, nomeSalvo };
   if (c.acao !== "agendar" || !HORA.test(c.p_hora ?? "")) return null;
-  return { funcao: "agendar_verificado", args: { ...comum, p_hora: c.p_hora, p_aceita_retorno: c.p_aceita_retorno === true } };
+  return { funcao: "agendar_verificado", args: { ...comum, p_hora: c.p_hora, p_aceita_retorno: c.p_aceita_retorno === true }, nomeSalvo };
 }
 
 async function turnstileValido(env, token, ip, host) {
@@ -73,12 +81,25 @@ export async function onRequestPost({ request, env }) {
   const chave = env.SUPABASE_SECRET_KEY;
   const cabecalhos = { apikey: chave, "Content-Type": "application/json" };
   if (chave.startsWith("eyJ")) cabecalhos.Authorization = `Bearer ${chave}`; // service_role antiga (JWT)
-  const r = await fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/${pedido.funcao}`, {
-    method: "POST", headers: cabecalhos, body: JSON.stringify(pedido.args),
-  });
-  const j = await r.json().catch(() => null);
-  if (r.ok) return resposta(j);
+  const rpc = async (funcao, args) => {
+    const r = await fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/${funcao}`, {
+      method: "POST", headers: cabecalhos, body: JSON.stringify(args),
+    });
+    return { r, j: await r.json().catch(() => null) };
+  };
   // Repassa só o código de erro do banco (HORARIO_INDISPONIVEL etc.), nunca detalhes internos
-  const codigo = String(j?.message ?? "").match(/^[A-Z_]{3,40}$/)?.[0] ?? "FALHA";
-  return falha(codigo, r.status >= 500 ? 502 : 400);
+  const erroBanco = ({ r, j }) => falha(String(j?.message ?? "").match(/^[A-Z_]{3,40}$/)?.[0] ?? "FALHA", r.status >= 500 ? 502 : 400);
+
+  if (pedido.nomeSalvo) {
+    const c = await rpc("cliente_pelo_tel_verificado", { p_tel: pedido.args.p_tel, p_ip: ip, p_contar: false });
+    if (!c.r.ok) return erroBanco(c);
+    if (!c.j?.conhecido || !c.j.nome) return falha("NOME_INVALIDO");
+    pedido.args.p_nome = c.j.nome;
+  }
+
+  const resp = await rpc(pedido.funcao, pedido.args);
+  if (!resp.r.ok) return erroBanco(resp);
+  // Consulta do cliente: o nome completo nunca sai do servidor
+  if (corpo.acao === "consultar") return resposta({ conhecido: resp.j?.conhecido === true, apelido: resp.j?.conhecido ? resp.j.apelido : null });
+  return resposta(resp.j);
 }

@@ -18,6 +18,15 @@ for (const linha of fs.readFileSync(path.join(SITE, "_headers"), "utf8").split("
 }
 const SECRET = "sb_secret_teste";
 const TURNSTILE_SITE = process.env.SHIM_TURNSTILE_SITE || "";
+// Turnstile simulado (sem internet): aprova tokens "falso-..." como as chaves de teste da Cloudflare
+if (process.env.SHIM_TURNSTILE_FALSO) {
+  const fetchReal = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes("challenges.cloudflare.com/turnstile/v0/siteverify")) return fetchReal(url, init);
+    const token = init.body.get("response");
+    return new Response(JSON.stringify({ success: String(token).startsWith("falso-"), hostname: "example.com" }), { status: 200 });
+  };
+}
 const log = [];
 
 const lit = (s) => { const tag = "q" + Math.random().toString(36).slice(2, 8); return `$${tag}$${s}$${tag}$`; };
