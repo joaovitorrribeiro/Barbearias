@@ -10,14 +10,21 @@ const st = { dia: hojeLocal(), servicos: [], profs: [], filtro: null, config: {}
 const temEquipe = () => st.profs.filter((p) => p.ativo).length > 1;
 const nomeProf = (id) => st.profs.find((p) => p.id === id)?.nome || "";
 
+// Opções (ex.: "Barba · Só o pezinho") logo depois do serviço principal
+function ordemServicos(lista) {
+  const porId = new Map(lista.map((s) => [s.id, s]));
+  const chave = (s) => { const p = s.pai_id ? porId.get(s.pai_id) : null; return [p ? p.ordem : s.ordem, p ? p.id : s.id, p ? 1 : 0, s.ordem, s.id]; };
+  return [...lista].sort((a, b) => { const x = chave(a), y = chave(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
+}
+
 // ---------- Início ----------
 async function entrar() {
   const [servs, profs, conf] = await Promise.all([
-    sb.from("servicos").select("id,nome,duracao_min,preco_centavos,ativo").order("ordem"),
+    sb.from("servicos").select("*").order("ordem").order("id"),
     sb.from("profissionais").select("id,nome,ativo").order("ordem").order("id"),
     sb.from("config").select("fidelidade_meta,fidelidade_premio,nome,retorno_dias,link_avaliacao").eq("id", 1)
   ]);
-  st.servicos = servs.data || [];
+  st.servicos = ordemServicos(servs.data || []);
   st.profs = profs.data || [];
   st.config = conf.data?.[0] || {};
   st.filtro = temEquipe() ? ler("agenda-filtro", null) : null;

@@ -173,6 +173,47 @@ async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fil
     ok(`${tela} abre logado, sem erros de JavaScript/CSP`, !(await pg.locator("#email").count()) && !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
     if (SHOTS) await pg.screenshot({ path: `${SHOTS}/${tela}.png`, fullPage: true });
   }
+
+  console.log("===== OPÇÕES DE UM SERVIÇO (subserviços) =====");
+  pg.erros.length = 0; pg.csp.length = 0;
+  await pg.goto(B + "ajustes.html"); await pg.waitForTimeout(1200);
+  await pg.locator("summary", { hasText: "Serviços e preços" }).click();
+  await pg.locator("button", { hasText: 'Adicionar opção com outro preço em "Barba"' }).click();
+  const novaOpcao = pg.locator("form.opcao-edicao").last();
+  await novaOpcao.locator("input[id^=s-nome-]").fill("Só o pezinho");
+  await novaOpcao.locator("input[id^=s-preco-]").fill("20");
+  await novaOpcao.locator("select[id^=s-dur-]").selectOption("10");
+  await novaOpcao.locator("button[type=submit]").click(); await pg.waitForTimeout(1200);
+  ok("barbeiro cria a opção \"Só o pezinho\" dentro da Barba", sql("select nome||'/'||preco_centavos||'/'||duracao_min from servicos where variacao='Só o pezinho'") === "Barba · Só o pezinho/2000/10");
+  await pg.locator("summary", { hasText: "Serviços e preços" }).click();
+  ok("a opção aparece embaixo da Barba nos ajustes", (await pg.locator("form.opcao-edicao input[id^=s-nome-]").first().inputValue()) === "Só o pezinho");
+  ok("ajustes sem erros de JavaScript/CSP com opções", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  if (SHOTS) await pg.screenshot({ path: `${SHOTS}/ajustes-opcoes.png`, fullPage: true });
+  await c.close();
+
+  c = await contexto(b); pg = await pagina(c);
+  await pg.goto(B + "index.html"); await pg.waitForSelector(".servico");
+  ok("cliente continua vendo 5 serviços (a opção fica dentro da Barba)", (await pg.locator(".servico").count()) === 5);
+  const cartaoBarba = pg.locator(".servico", { hasText: /^Barba/ }).first();
+  const txtBarba = (await cartaoBarba.textContent()).replace(/\s+/g, " ");
+  ok("Barba mostra \"a partir de R$ 20\"", /a partir de R\$ ?20,00/.test(txtBarba), txtBarba);
+  await cartaoBarba.click(); await pg.waitForTimeout(300);
+  const txtOpcoes = (await pg.textContent(".variacoes")).replace(/\s+/g, " ");
+  ok("ao tocar na Barba aparecem as 2 opções com preço", (await pg.locator(".variacao").count()) === 2 && /R\$ ?35,00/.test(txtOpcoes) && /R\$ ?20,00/.test(txtOpcoes), txtOpcoes);
+  ok("sem escolher a opção, os horários não aparecem", (await pg.locator("button.horario").count()) === 0);
+  if (SHOTS) await pg.locator(".servicos").screenshot({ path: SHOTS + "/cliente-opcoes.png" });
+  await pg.locator(".variacao", { hasText: "Só o pezinho" }).click();
+  await pg.waitForSelector(`[data-dia="${DIA}"]`, { state: "attached" });
+  await pg.locator(`[data-dia="${DIA}"]`).click(); await pg.waitForTimeout(600);
+  await pg.locator("button.horario").first().click();
+  const txtResumo = (await pg.textContent("#resumo")).replace(/\s+/g, " ");
+  ok("a barra de baixo mostra a opção e o preço dela", /Barba · Só o pezinho/.test(txtResumo) && /R\$ ?20,00/.test(txtResumo), txtResumo);
+  await dados(pg, "Pedro Pezinho", "37955554444");
+  await pg.click("#agendar"); await pg.waitForSelector(".titulo-ok", { timeout: 8000 });
+  ok("cliente agenda só o pezinho pelo preço da opção", sql("select s.nome||'/'||a.preco_centavos from agendamentos a join servicos s on s.id=a.servico_id where a.cliente_tel='5537955554444'") === "Barba · Só o pezinho/2000");
+  ok("tela de sucesso mostra o nome completo da opção", (await pg.textContent("#app")).includes("Barba · Só o pezinho"));
+  ok("sem erros de JavaScript/CSP no agendamento com opção", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  if (SHOTS) await pg.screenshot({ path: SHOTS + "/cliente-opcao.png", fullPage: true });
   await c.close();
 
   console.log("===== LAYOUT =====");

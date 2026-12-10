@@ -157,21 +157,36 @@ function painelDatasEspeciais() {
 
 // ---------- Serviços ----------
 function painelServicos() {
-  const lista = el("div", { class: "lista-servicos" }, st.servicos.map((s) => linhaServico(s)));
+  const principais = st.servicos.filter((s) => !s.pai_id);
+  const lista = el("div", { class: "lista-servicos" }, principais.map((s) => grupoServico(s)));
   return el("details", { class: "painel" }, el("summary", {}, "Serviços e preços"),
     el("div", { class: "form" },
       el("p", { class: "nota", text: "Para tirar um serviço do agendamento sem perder o histórico, desmarque \"Aparece para o cliente\"." }),
+      el("p", { class: "nota", text: "Opções com outro preço: em \"Barba\", por exemplo, adicione \"Só o pezinho\" por R$ 20. O cliente vê \"a partir de R$ 20\" e escolhe a opção na hora de agendar." }),
       lista,
       el("button", { type: "button", class: "btn secundario", onclick: () => {
-        lista.append(linhaServico({ id: null, nome: "", duracao_min: 30, preco_centavos: 0, ativo: true, ordem: st.servicos.length + 1 }));
+        lista.append(linhaServico({ id: null, nome: "", duracao_min: 30, preco_centavos: 0, ativo: true, ordem: principais.length + 1 }));
       } }, "Adicionar serviço")));
 }
 
-function linhaServico(s) {
+// Um serviço com as opções dele logo abaixo
+function grupoServico(s) {
+  const filhos = st.servicos.filter((f) => f.pai_id === s.id).sort((x, y) => x.ordem - y.ordem || x.id - y.id);
+  const caixa = el("div", { class: "grupo-servico" }, linhaServico(s), filhos.map((f) => linhaServico(f, s)));
+  caixa.append(el("button", { type: "button", class: "link-simples", onclick: (e) => {
+    e.currentTarget.before(linhaServico({ id: null, pai_id: s.id, variacao: "", duracao_min: s.duracao_min, preco_centavos: 0, ativo: true,
+      ordem: filhos.length + 1 }, s));
+  } }, `+ Adicionar opção com outro preço em "${s.nome}"`));
+  return caixa;
+}
+
+function linhaServico(s, pai) {
   const id = s.id ?? "novo" + Math.random().toString(36).slice(2, 7);
-  const nome = el("input", { id: `s-nome-${id}`, maxlength: "40", value: s.nome, placeholder: "Ex.: Pigmentação" });
+  const opcao = !!pai;
+  const nome = el("input", { id: `s-nome-${id}`, maxlength: "40", value: opcao ? (s.variacao || "") : s.nome,
+    placeholder: opcao ? "Ex.: Só o pezinho" : "Ex.: Pigmentação" });
   const dur = el("select", { id: `s-dur-${id}` },
-    [15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240].map((m) => el("option", { value: m, text: durTxt(m), selected: m === s.duracao_min })));
+    opcoesCom([10, 15, 20, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240], s.duracao_min).map((m) => el("option", { value: m, text: durTxt(m), selected: m === s.duracao_min })));
   const preco = el("input", { id: `s-preco-${id}`, inputmode: "decimal", value: valorCampo(s.preco_centavos || 0) });
   const ativo = el("input", { id: `s-ativo-${id}`, type: "checkbox", class: "check", checked: s.ativo !== false });
   const erro = el("div", { class: "erro", role: "alert", hidden: true });
@@ -179,23 +194,25 @@ function linhaServico(s) {
     e.preventDefault(); erro.hidden = true;
     const falha = (t) => { erro.textContent = t; erro.hidden = false; };
     const v = centavosDe(preco.value);
-    if (nome.value.trim().length < 2) return falha("Dê um nome ao serviço.");
+    if (nome.value.trim().length < 2) return falha(opcao ? "Dê um nome à opção. Ex.: Só o pezinho." : "Dê um nome ao serviço.");
     if (v == null) return falha("Confira o preço. Exemplos: 60 ou 59,90.");
     const dados = { nome: nome.value.trim(), duracao_min: Number(dur.value), preco_centavos: v, ativo: ativo.checked };
+    if (opcao) Object.assign(dados, { pai_id: pai.id, variacao: nome.value.trim() });
     const r = s.id ? await sb.from("servicos").update(dados).eq("id", s.id)
                    : await sb.from("servicos").insert({ ...dados, ordem: s.ordem });
     if (r.error) return falha(msgErro(r.error));
-    toast("Serviço salvo");
+    toast(opcao ? "Opção salva" : "Serviço salvo");
     entrar();
   };
-  return el("form", { class: "servico-edicao", onsubmit: salvar },
-    el("div", { class: "campo" }, el("label", { for: `s-nome-${id}`, text: "Nome" }), nome),
+  return el("form", { class: opcao ? "servico-edicao opcao-edicao" : "servico-edicao", onsubmit: salvar },
+    opcao ? el("p", { class: "nota", text: `Opção de ${pai.nome}` }) : null,
+    el("div", { class: "campo" }, el("label", { for: `s-nome-${id}`, text: opcao ? "Nome da opção" : "Nome" }), nome),
     el("div", { class: "dupla" },
       el("div", { class: "campo" }, el("label", { for: `s-dur-${id}`, text: "Duração" }), dur),
       el("div", { class: "campo" }, el("label", { for: `s-preco-${id}`, text: "Preço (R$)" }), preco)),
     el("label", { class: "opcao" }, ativo, "Aparece para o cliente"),
     erro,
-    el("button", { class: "btn secundario", type: "submit" }, s.id ? "Salvar serviço" : "Criar serviço"));
+    el("button", { class: "btn secundario", type: "submit" }, s.id ? (opcao ? "Salvar opção" : "Salvar serviço") : (opcao ? "Criar opção" : "Criar serviço")));
 }
 
 // ---------- Equipe ----------
