@@ -11,6 +11,7 @@
 - `e2e/rodar.sh`: 37 verificações das telas no navegador sobre o banco real (cliente, link do cliente e barbeiro; XSS pelo nome, duplo toque, 2 celulares no mesmo horário, login de conta sem acesso, fechamento com desconto, CSP do `_headers` ativa e endereços sem `.html`, como no Cloudflare Pages, 4 larguras de tela). O `e2e/shim.js` faz o papel do Supabase localmente, com os mesmos papéis (anon/authenticated) e a mesma RLS. Substitui o `t-telas.py`, que depende de uma pasta de demonstração que não veio no projeto.
 - `t-protecao.sql`: 17 verificações do anti-robô no banco (com `exigir_verificacao` ligada, só o servidor do site agenda; IP do Cloudflare usado no limite, cabeçalho forjado ignorado; barbeiro e remarcação continuam funcionando).
 - `t-cliente.sql`: 28 verificações do reconhecimento pelo celular (só o servidor do site consulta, nome mascarado, nome mais recente, cliente apagado deixa de ser reconhecido, limite por IP e geral, IP só como resumo).
+- `t-subservicos.sql`: 32 verificações das opções de um serviço (Barba → "Só o pezinho" com preço e duração próprios; só o barbeiro cadastra; nada de opção dentro de opção; renomear o serviço renomeia as opções; serviço desligado esconde e bloqueia as opções). O `e2e/rodar.sh` também cria uma opção pelos Ajustes e agenda por ela (11 verificações).
 - `e2e/rodar.sh --reconhecer`: 23 verificações das telas com um Turnstile simulado (sem internet): celular antes do nome, "Olá de novo, Maria S.!" em outro aparelho, nome completo nunca chega ao navegador, "Não é você?", limite de consultas estourado, 320px.
 - `api/agendar.test.mjs`: 43 verificações da função `/api/agendar` do Cloudflare Pages (Turnstile reprovado, token de outro site, consulta do cliente sem vazar o nome completo, "sou eu" usando o nome do banco, Origin estranho, IP do navegador ignorado, entradas malformadas, erros do banco sem detalhes internos). Rode com `node testes/api/agendar.test.mjs`.
 - `banco.sh`: sobe um Postgres local imitando o Supabase e carrega schema, gestão e melhorias para rodar os testes do banco.
@@ -20,7 +21,7 @@ Cada linha dos testes do banco imprime PASSOU ou FALHOU.
 Ordem para rodar tudo (cada arquivo SQL num banco recém-criado):
 
 ```bash
-for t in seguranca regras correcoes melhorias codigo auditoria protecao cliente; do testes/banco.sh; testes/banco.sh sql testes/t-$t.sql | grep -c PASSOU; done
+for t in seguranca regras correcoes melhorias codigo auditoria protecao cliente subservicos; do testes/banco.sh; testes/banco.sh sql testes/t-$t.sql | grep -c PASSOU; done
 testes/banco.sh && testes/t-concorrencia.sh
 testes/banco.sh && testes/e2e/rodar.sh
 testes/banco.sh && testes/e2e/rodar.sh --reconhecer  # reconhecer o cliente pelo celular (Turnstile simulado)

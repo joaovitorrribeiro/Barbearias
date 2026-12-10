@@ -10,7 +10,7 @@ const resumo = document.getElementById("resumo");
 const botao = document.getElementById("agendar");
 const caixaErro = document.getElementById("erro");
 
-const st = { info: null, servico: null, prof: null, dia: null, hora: null, enviando: false,
+const st = { info: null, grupo: null, servico: null, prof: null, dia: null, hora: null, enviando: false,
   pedidoHorarios: 0, pedidoProximos: 0, diaAutomatico: true, filaFeita: {},
   reconhecido: null, consultado: null, pedidoConsulta: 0, timerConsulta: null };
 const semAnimacao = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -190,16 +190,42 @@ function naoSouEu() {
   mostrarNome(); campoNome.focus();
 }
 
+// Serviço principal e suas opções (ex.: Barba → "Só o pezinho"), cada uma com preço próprio
+const principais = () => st.info.servicos.filter((s) => !s.pai_id);
+const opcoesDe = (s) => { const f = st.info.servicos.filter((x) => x.pai_id === s.id); return f.length ? [s, ...f] : []; };
+const grupoDe = (id) => { const s = st.info.servicos.find((x) => x.id === id); return s ? (s.pai_id || s.id) : null; };
+
+function escolherServico(id) {
+  st.servico = id; st.hora = null; desenharServicos(); carregarTudo();
+  // Com equipe, mostra a escolha do profissional antes dos horários
+  levarAte(temEquipe() ? secaoProf : secaoDias);
+}
+
 function desenharServicos() {
-  limpar(secServicos).append(...st.info.servicos.map((s) =>
-    el("button", { type: "button", class: "servico", "aria-pressed": String(st.servico === s.id),
+  limpar(secServicos);
+  for (const s of principais()) {
+    const opcoes = opcoesDe(s);
+    const aberto = st.grupo === s.id;
+    const menor = opcoes.length ? Math.min(...opcoes.map((o) => o.preco_centavos)) : s.preco_centavos;
+    secServicos.append(el("button", { type: "button", class: "servico", "aria-pressed": String(aberto),
+      "aria-expanded": opcoes.length ? String(aberto) : null,
       onclick: () => {
-        st.servico = s.id; st.hora = null; desenharServicos(); carregarTudo();
-        // Com equipe, mostra a escolha do profissional antes dos horários
-        levarAte(temEquipe() ? secaoProf : secaoDias);
+        st.grupo = s.id;
+        if (!opcoes.length) return escolherServico(s.id);
+        // Tem opções: o cliente escolhe qual antes de ver os horários
+        if (grupoDe(st.servico) !== s.id) { st.servico = null; st.hora = null; carregarTudo(); }
+        desenharServicos();
       } },
-      el("span", {}, el("span", { class: "nome", text: s.nome }), el("span", { class: "dur", text: durTxt(s.duracao_min) })),
-      el("span", { class: "preco", text: brl(s.preco_centavos) }))));
+      el("span", {}, el("span", { class: "nome", text: s.nome }),
+        el("span", { class: "dur", text: opcoes.length ? `${opcoes.length} opções` : durTxt(s.duracao_min) })),
+      el("span", { class: "preco" }, opcoes.length ? el("small", { text: "a partir de " }) : null, brl(menor))));
+    if (aberto && opcoes.length) {
+      secServicos.append(el("div", { class: "variacoes", role: "group", "aria-label": `Opções de ${s.nome}` }, opcoes.map((o) =>
+        el("button", { type: "button", class: "variacao", "aria-pressed": String(st.servico === o.id), onclick: () => escolherServico(o.id) },
+          el("span", {}, el("span", { class: "nome", text: o.pai_id ? o.variacao : s.nome }), el("span", { class: "dur", text: durTxt(o.duracao_min) })),
+          el("span", { class: "preco", text: brl(o.preco_centavos) })))));
+    }
+  }
 }
 
 function desenharProf() {
@@ -246,7 +272,7 @@ async function sugerirProximos(caixa) {
 
 function desenharHorarios(lista, carregando) {
   limpar(secHorarios);
-  if (!st.servico) { secHorarios.append(el("p", { class: "vazio", text: "Escolha um serviço para ver os horários livres." })); return; }
+  if (!st.servico) { secHorarios.append(el("p", { class: "vazio", text: st.grupo ? "Escolha uma das opções do serviço para ver os horários livres." : "Escolha um serviço para ver os horários livres." })); return; }
   if (!st.dia) { secHorarios.append(el("p", { class: "vazio", text: "Não há dias disponíveis no momento." })); return; }
   if (carregando) { secHorarios.append(el("p", { class: "carregando", text: "Buscando horários livres…" })); return; }
   if (!lista) return;
@@ -343,6 +369,7 @@ function atualizarBarra() {
   limpar(resumo);
   if (s && st.hora) resumo.append(el("span", { text: `${s.nome}${com} · ${dataCurta(st.dia)}, ${st.hora}` }), el("b", { text: brl(s.preco_centavos) }));
   else if (s) resumo.append(el("span", { text: `${s.nome}: escolha um horário` }), el("b", { text: brl(s.preco_centavos) }));
+  else if (st.grupo) resumo.append(el("span", { text: `${st.info.servicos.find((x) => x.id === st.grupo)?.nome || "Serviço"}: escolha uma opção` }));
   else resumo.append(el("span", { text: "Escolha um serviço" }));
   botao.disabled = !pronto() || st.enviando;
   botao.textContent = st.enviando ? "Agendando…" : "Agendar";

@@ -22,6 +22,7 @@ barbearia-app/
 │   ├── gestao.sql              → fechamento e relatórios (rodar depois do schema)
 │   ├── melhorias.sql           → equipe, remarcar, fila, retorno, avaliação, fidelidade (rodar depois do gestao)
 │   ├── cliente-pelo-celular.sql → reconhece quem já agendou pelo WhatsApp (rodar depois do melhorias)
+│   ├── subservicos.sql          → opções de um serviço com preço próprio (ex.: Barba → Só o pezinho)
 │   ├── ativar-whatsapp.sql     → rodar só quando ligar o WhatsApp automático
 │   └── functions/              → robôs do WhatsApp (envio e respostas)
 ├── ferramentas/
@@ -47,6 +48,7 @@ Os nomes de menus do Supabase, GitHub e Cloudflare podem mudar um pouco com o te
 3c. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/melhorias.sql` e clique em **Run**. Ele acrescenta equipe (mais de um profissional), remarcação pelo link, próximos horários, fila de espera, lembrete de retorno (vem desligado; dá para ligar em Ajustes), pedido de avaliação, cartão fidelidade, datas especiais (abrir a agenda num dia avulso) e o painel de resultados. Também pode ser rodado num banco em uso.
 
 3d. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/cliente-pelo-celular.sql` e clique em **Run**. Com o anti-robô ligado (etapa 4), quem já agendou digita o WhatsApp e o site mostra "Olá de novo, João S.!", sem precisar digitar o nome. Só o servidor do site consulta; para a tela vai só o primeiro nome com a inicial do sobrenome, e há limite de consultas por conexão. Também pode ser rodado num banco em uso.
+3e. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/subservicos.sql` e clique em **Run**. Depois, em Ajustes → Serviços e preços, o barbeiro pode criar opções com outro preço dentro de um serviço (ex.: "Barba" → "Só o pezinho" por R$ 20). O cliente vê "a partir de R$ 20" e escolhe a opção. Também pode ser rodado num banco em uso.
 4. Confira em **Table Editor**: devem existir as tabelas `config`, `servicos`, `agendamentos`, `bloqueios`, `mensagens`, `admins`, `profissionais`, `lista_espera` e `datas_especiais`.
 5. Em `config`, ajuste `nome` para `Rollian Denis Barbearia` (é o nome usado nas mensagens de WhatsApp) e preencha o `endereco`. Os horários e dias já estão como combinado: terça a sábado, 9h às 19h, almoço 12h às 13h.
 6. Em `profissionais`, troque o nome `Barbeiro` por `Rollian`. Isso também pode ser feito depois, no app, em **Ajustes → Equipe**.
@@ -292,7 +294,7 @@ python3 ferramentas/nova-barbearia.py \
 
 Ele cria `../clientes/ramos-barber-club/` com a pasta `site/`, o `inicial.sql` e um `LEIA-ME.txt` com o passo a passo. Depois:
 
-1. Supabase novo: rode `schema.sql`, `gestao.sql`, `melhorias.sql`, `cliente-pelo-celular.sql` e o `inicial.sql` gerado (etapa 1).
+1. Supabase novo: rode `schema.sql`, `gestao.sql`, `melhorias.sql`, `cliente-pelo-celular.sql`, `subservicos.sql` e o `inicial.sql` gerado (etapa 1).
 2. Login do barbeiro (etapa 2) e chaves no `config.js` (etapa 3, ou passe `--supabase-url` e `--supabase-anon` ao script).
 3. Publique no Cloudflare Pages (etapa 4.3): Root directory = a pasta gerada, Build output directory = `site`. Crie um widget do Turnstile para o novo endereço (etapa 4.4).
 4. O próprio barbeiro termina no app, em **Ajustes**: serviços e preços, equipe, página da barbearia, retorno e fidelidade.

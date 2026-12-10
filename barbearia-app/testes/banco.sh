@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sobe um Postgres limpo imitando o Supabase e carrega o banco do app.
-# Uso: banco.sh            → recria e carrega schema + gestao + melhorias + cliente-pelo-celular
+# Uso: banco.sh            → recria e carrega schema + gestao + melhorias + cliente-pelo-celular + subservicos
 #      banco.sh sql ARQ    → roda um arquivo SQL
 set -e
 PGBIN=/usr/lib/postgresql/16/bin; D=/var/tmp/pgtest; P=5499
@@ -26,8 +26,8 @@ alter default privileges in schema public grant execute on functions to anon, au
 grant usage on schema public to anon, authenticated, service_role;
 EOF
 APP="$(cd "$(dirname "$0")/.." && pwd)"
-cp "$APP/supabase/schema.sql" "$APP/supabase/gestao.sql" "$APP/supabase/melhorias.sql" "$APP/supabase/cliente-pelo-celular.sql" $D/
+cp "$APP/supabase/schema.sql" "$APP/supabase/gestao.sql" "$APP/supabase/melhorias.sql" "$APP/supabase/cliente-pelo-celular.sql" "$APP/supabase/subservicos.sql" $D/
 chmod a+r $D/*.sql
 su postgres -c "$PGBIN/initdb -D $D/data -A trust >/dev/null && $PGBIN/pg_ctl -D $D/data -o '-k $D -p $P -c listen_addresses= -c wal_level=logical' -l $D/log start >/dev/null"
-psqlr "-v ON_ERROR_STOP=1 -f $D/stub.sql -f $D/schema.sql -f $D/gestao.sql -f $D/melhorias.sql -f $D/cliente-pelo-celular.sql" 2>&1 | grep -v NOTICE || true
+psqlr "-v ON_ERROR_STOP=1 -f $D/stub.sql -f $D/schema.sql -f $D/gestao.sql -f $D/melhorias.sql -f $D/cliente-pelo-celular.sql -f $D/subservicos.sql" 2>&1 | grep -v NOTICE || true
 echo "BANCO PRONTO"

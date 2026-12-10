@@ -101,6 +101,7 @@ const ERROS = {
   NOME_INVALIDO: "Informe seu nome, com pelo menos 2 letras.",
   TELEFONE_INVALIDO: "Confira o WhatsApp com DDD, por exemplo (37) 9 9162-6434.",
   SERVICO_INVALIDO: "Esse serviço não está disponível. Atualize a página.",
+  VARIACAO_INVALIDA: "Essa opção não pode ser salva assim. A opção fica dentro de um serviço principal e precisa de um nome.",
   HORARIO_INDISPONIVEL: "Esse horário acabou de ser ocupado. Escolha outro.",
   HORARIO_BLOQUEADO: "Esse horário está bloqueado na agenda.",
   LIMITE_POR_TELEFONE: "Você já tem horários marcados. Para marcar mais um, fale com a barbearia.",
