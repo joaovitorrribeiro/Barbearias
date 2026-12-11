@@ -351,7 +351,11 @@ function painelRegras() {
   const frente = opcoes("r-frente", [7, 14, 21, 30, 45, 60, 90], c.dias_a_frente, (d) => `${d} dias`);
   const cancel = opcoes("r-cancel", [0, 1, 2, 3, 6, 12, 24], c.cancelamento_limite_horas, (h) => (h === 0 ? "Até a hora" : `${h} h antes`));
   const lembrete = opcoes("r-lembrete", [1, 2, 3, 4, 6, 12, 24], c.lembrete_horas, (h) => `${h} h antes`);
-  const passo = opcoes("r-passo", [15, 30], c.passo_min, (m) => `De ${m} em ${m} min`);
+  // "Pela duração": Corte de 45 min aparece 09:00, 09:45...; o próximo horário começa quando o anterior acaba
+  const passoAtual = c.horarios_pela_duracao === false ? String(c.passo_min) : "duracao";
+  const passo = el("select", { id: "r-passo" }, [["duracao", "Pela duração de cada serviço"],
+    ...opcoesCom([15, 30], c.passo_min).map((m) => [String(m), `Grade fixa de ${m} em ${m} min`])].map(([v, t]) =>
+    el("option", { value: v, text: t, selected: v === passoAtual })));
   const limite = opcoes("r-limite", [1, 2, 3, 4], c.max_agendamentos_por_tel, (n) => `${n} por cliente`);
   // Confirmação por código só funciona com o WhatsApp automático (o código sai pela API oficial)
   const podeCodigo = CFG.WHATSAPP_AUTOMATICO || CFG.DEMO;
@@ -365,7 +369,8 @@ function painelRegras() {
       const { error } = await sb.from("config").update({
         antecedencia_min: Number(antecedencia.value), dias_a_frente: Number(frente.value),
         cancelamento_limite_horas: Number(cancel.value), lembrete_horas: Number(lembrete.value),
-        passo_min: Number(passo.value), max_agendamentos_por_tel: Number(limite.value), max_remarcacoes: Number(remarc.value),
+        horarios_pela_duracao: passo.value === "duracao",
+        ...(passo.value === "duracao" ? {} : { passo_min: Number(passo.value) }), max_agendamentos_por_tel: Number(limite.value), max_remarcacoes: Number(remarc.value),
         confirmar_por_codigo: codigo.checked
       }).eq("id", 1);
       if (error) { erro.textContent = msgErro(error); erro.hidden = false; return; }
