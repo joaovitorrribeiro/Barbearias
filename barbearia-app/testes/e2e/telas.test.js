@@ -216,6 +216,58 @@ async function dados(pg, nome, tel) { await pg.fill("#nome", nome); await pg.fil
   if (SHOTS) await pg.screenshot({ path: SHOTS + "/cliente-opcao.png", fullPage: true });
   await c.close();
 
+  console.log("===== HORÁRIOS PELA DURAÇÃO DO SERVIÇO =====");
+  // Terça seguinte (agenda vazia), Corte de 45 min como na barbearia
+  const D2 = sql(`select ('${DIA}'::date + 7)::text`);
+  sql("update config set horarios_pela_duracao = true; update servicos set duracao_min = 45 where id = 1");
+  c = await contexto(b); pg = await pagina(c);
+  await pg.goto(B + "index.html"); await pg.waitForSelector(".servico");
+  await pg.locator(".servico", { hasText: /^Corte/ }).first().click();
+  await pg.waitForSelector(`[data-dia="${D2}"]`, { state: "attached" });
+  await pg.locator(`[data-dia="${D2}"]`).click(); await pg.waitForTimeout(600);
+  const manha = (await pg.locator("button.horario").allTextContents()).map((t) => t.trim());
+  ok("cliente: Corte de 45 min aparece 09:00, 09:45, 10:30, 11:15", manha.join(" ") === "09:00 09:45 10:30 11:15", manha.join(" "));
+  if (SHOTS) await pg.screenshot({ path: SHOTS + "/cliente-pela-duracao.png", fullPage: true });
+  await c.close();
+
+  c = await contexto(b); pg = await pagina(c);
+  await pg.goto(B + "barbeiro.html"); await pg.waitForSelector("#email");
+  await pg.fill("#email", "barbeiro@teste.com"); await pg.fill("#senha", "senha-forte-123"); await pg.click("button[type=submit]");
+  await pg.waitForSelector("#nav:not([hidden])", { timeout: 5000 }); await pg.waitForTimeout(600);
+  await pg.fill("#data-avulsa", D2); await pg.waitForTimeout(900);
+  await pg.locator("summary", { hasText: "Novo atendimento" }).click();
+  await pg.waitForSelector("#n-encaixes .chip", { timeout: 5000 });
+  let chips = (await pg.locator("#n-encaixes .chip").allTextContents()).map((t) => t.trim());
+  ok("barbeiro: botões com os horários que cabem (Corte)", chips.slice(0, 4).join(" ") === "09:00 09:45 10:30 11:15" && !chips.includes("09:30"), chips.join(" "));
+  await pg.selectOption("#n-servico", { label: (await pg.locator("#n-servico option", { hasText: /^Barba ·/ }).first().textContent()).trim() });
+  await pg.waitForTimeout(700);
+  chips = (await pg.locator("#n-encaixes .chip").allTextContents()).map((t) => t.trim());
+  ok("barbeiro: trocar para Barba mostra de 15 em 15", chips.slice(0, 3).join(" ") === "09:00 09:15 09:30", chips.join(" "));
+  await pg.locator("#n-encaixes .chip", { hasText: "09:15" }).click();
+  ok("tocar no botão preenche o horário", (await pg.inputValue("#n-hora")) === "09:15" && (await pg.locator("#n-encaixes .chip[aria-pressed=true]").textContent()).trim() === "09:15");
+  // Horário quebrado, como no vídeo do barbeiro (11:11)
+  await pg.selectOption("#n-servico", { index: 0 }); await pg.waitForTimeout(500);
+  await pg.fill("#n-hora", "11:11"); await pg.fill("#n-nome", "Cliente do balcão");
+  ok("campo aceita 11:11 (antes dava \"Insira um valor válido\")", await pg.evaluate(() => document.querySelector("#n-hora").checkValidity()));
+  await pg.locator("button", { hasText: "Adicionar no dia selecionado" }).click(); await pg.waitForTimeout(1200);
+  ok("atendimento lançado às 11:11", sql(`select to_char(inicio at time zone 'America/Sao_Paulo', 'HH24:MI') from agendamentos where cliente_nome = 'Cliente do balcão'`) === "11:11");
+  chips = (await pg.locator("#n-encaixes .chip").allTextContents()).map((t) => t.trim());
+  ok("botões se atualizam: Corte de manhã agora só 09:00 e 09:45", chips.filter((h) => h < "12:00").join(" ") === "09:00 09:45", chips.join(" "));
+  // Dia que já passou (retroativo): terça de duas semanas atrás
+  const passado = sql(`select ('${DIA}'::date - 14)::text`);
+  await pg.fill("#data-avulsa", passado); await pg.waitForTimeout(1200);
+  chips = (await pg.locator("#n-encaixes .chip").allTextContents()).map((t) => t.trim());
+  ok("dia que já passou também mostra os horários (retroativo)", chips.includes("09:00") && chips.includes("09:45"), chips.join(" "));
+  ok("sem erros de JavaScript/CSP no novo atendimento", !pg.erros.length && !pg.csp.length, [...pg.erros, ...pg.csp].join(" | ").slice(0, 200));
+  if (SHOTS) await pg.locator("#n-encaixes").screenshot({ path: SHOTS + "/barbeiro-encaixes.png" });
+  await pg.goto(B + "ajustes.html"); await pg.waitForTimeout(1200);
+  await pg.locator("summary", { hasText: "Regras do agendamento" }).click();
+  ok("Ajustes mostra \"Pela duração de cada serviço\" escolhido", (await pg.inputValue("#r-passo")) === "duracao");
+  await pg.selectOption("#r-passo", "30");
+  await pg.locator("#r-passo").locator("xpath=ancestor::form").locator("button[type=submit]").click(); await pg.waitForTimeout(900);
+  ok("barbeiro volta para a grade fixa de 30 nos Ajustes", sql("select horarios_pela_duracao||'/'||passo_min from config") === "false/30");
+  await c.close();
+
   console.log("===== LAYOUT =====");
   for (const [w, h] of [[320, 568], [390, 844], [768, 1024], [1366, 768]]) {
     c = await contexto(b, { w, h }); pg = await pagina(c);

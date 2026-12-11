@@ -23,6 +23,7 @@ barbearia-app/
 │   ├── melhorias.sql           → equipe, remarcar, fila, retorno, avaliação, fidelidade (rodar depois do gestao)
 │   ├── cliente-pelo-celular.sql → reconhece quem já agendou pelo WhatsApp (rodar depois do melhorias)
 │   ├── subservicos.sql          → opções de um serviço com preço próprio (ex.: Barba → Só o pezinho)
+│   ├── horarios-pela-duracao.sql → horários seguem a duração do serviço; encaixes no novo atendimento do barbeiro
 │   ├── ativar-whatsapp.sql     → rodar só quando ligar o WhatsApp automático
 │   └── functions/              → robôs do WhatsApp (envio e respostas)
 ├── ferramentas/
@@ -49,6 +50,7 @@ Os nomes de menus do Supabase, GitHub e Cloudflare podem mudar um pouco com o te
 
 3d. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/cliente-pelo-celular.sql` e clique em **Run**. Com o anti-robô ligado (etapa 4), quem já agendou digita o WhatsApp e o site mostra "Olá de novo, João S.!", sem precisar digitar o nome. Só o servidor do site consulta; para a tela vai só o primeiro nome com a inicial do sobrenome, e há limite de consultas por conexão. Também pode ser rodado num banco em uso.
 3e. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/subservicos.sql` e clique em **Run**. Depois, em Ajustes → Serviços e preços, o barbeiro pode criar opções com outro preço dentro de um serviço (ex.: "Barba" → "Só o pezinho" por R$ 20). O cliente vê "a partir de R$ 20" e escolhe a opção. Também pode ser rodado num banco em uso.
+3f. Abra mais uma **New query**, cole **todo** o conteúdo de `supabase/horarios-pela-duracao.sql` e clique em **Run**. Os horários do cliente passam a seguir a duração de cada serviço (Corte de 45 min: 09:00, 09:45, 10:30...; Barba de 15 min: de 15 em 15), e o próximo horário começa logo que o anterior acaba, sem deixar buraco. No **Novo atendimento** do barbeiro aparecem botões com os horários que cabem no dia, inclusive os que já passaram, e o campo aceita qualquer minuto (ex.: 11:11). Quem preferir a grade fixa de 15 ou 30 min escolhe em Ajustes → Regras → "Horários oferecidos". Também pode ser rodado num banco em uso.
 4. Confira em **Table Editor**: devem existir as tabelas `config`, `servicos`, `agendamentos`, `bloqueios`, `mensagens`, `admins`, `profissionais`, `lista_espera` e `datas_especiais`.
 5. Em `config`, ajuste `nome` para `Rollian Denis Barbearia` (é o nome usado nas mensagens de WhatsApp) e preencha o `endereco`. Os horários e dias já estão como combinado: terça a sábado, 9h às 19h, almoço 12h às 13h.
 6. Em `profissionais`, troque o nome `Barbeiro` por `Rollian`. Isso também pode ser feito depois, no app, em **Ajustes → Equipe**.

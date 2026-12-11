@@ -113,6 +113,8 @@ async function carregar() {
   desenharNumeros();
   desenharLista();
   desenharFila();
+  const novo = document.querySelector("#n-encaixes")?.closest("details");
+  if (novo?.open && painelNovo.recarregar) painelNovo.recarregar();
 }
 
 // Enquanto o WhatsApp automático não está ligado: o sistema separa as mensagens
@@ -343,9 +345,33 @@ async function liberar(b) {
 function painelNovo() {
   const sel = el("select", { id: "n-servico" }, st.servicos.filter((s) => s.ativo).map((s) =>
     el("option", { value: s.id, text: `${s.nome} · ${brl(s.preco_centavos)}` })));
-  const agora = new Date();
-  const horaAgora = `${String(agora.getHours()).padStart(2, "0")}:${String(Math.floor(agora.getMinutes() / 15) * 15).padStart(2, "0")}`;
-  const hora = el("input", { id: "n-hora", type: "time", step: "900", value: horaAgora, required: true });
+  const hhmmAgora = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  // Aceita qualquer minuto (ex.: 11:11): quem atendeu sabe a hora certa
+  const hora = el("input", { id: "n-hora", type: "time", step: "60", value: hhmmAgora(), required: true,
+    oninput: () => marcarEncaixe() });
+  // Horários que cabem na agenda do dia para o serviço escolhido, inclusive os que já passaram
+  const encaixes = el("div", { class: "chips", id: "n-encaixes", role: "group", "aria-label": "Horários que cabem na agenda" });
+  const notaEncaixe = el("p", { class: "nota", id: "n-encaixes-nota" });
+  const marcarEncaixe = () => encaixes.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.hora === hora.value)));
+  const escolher = (h) => { hora.value = h; marcarEncaixe(); };
+  let pedidoEncaixe = 0;
+  async function carregarEncaixes() {
+    const meu = ++pedidoEncaixe;
+    const args = { p_servico: Number(sel.value), p_dia: st.dia };
+    if (selProf) args.p_prof = Number(selProf.value);
+    const { data, error } = await sb.rpc("horarios_barbeiro", args);
+    if (meu !== pedidoEncaixe) return;
+    const hoje = st.dia === hojeLocal();
+    const lista = error ? [] : (data || []).map((x) => x.hora);
+    const botoes = lista.map((h) => el("button", { type: "button", class: "chip", "data-hora": h, onclick: () => escolher(h) }, h));
+    if (hoje) botoes.unshift(el("button", { type: "button", class: "chip", "data-hora": "agora", onclick: () => escolher(hhmmAgora()) }, "Agora"));
+    preencher(encaixes, ...botoes);
+    notaEncaixe.textContent = error ? "Não deu para carregar os horários livres. Digite o horário no campo acima."
+      : lista.length ? "Toque num horário que cabe na agenda deste dia (inclusive os que já passaram) ou digite qualquer outro no campo acima."
+      : "Nenhum horário livre que caiba este serviço neste dia. Se precisar, digite o horário no campo acima.";
+    marcarEncaixe();
+  }
+  painelNovo.recarregar = carregarEncaixes;
   const nome = el("input", { id: "n-nome", autocomplete: "off", maxlength: "60", required: true });
   const tel = el("input", { id: "n-tel", type: "tel", inputmode: "numeric", autocomplete: "off", placeholder: "Opcional",
     oninput: (e) => { e.target.value = mascaraTel(e.target.value); } });
@@ -357,8 +383,10 @@ function painelNovo() {
     el("div", { class: "campo" }, el("label", { for: "n-forma", text: "Pagamento" }), formaSel));
   const preencherValor = () => { const s = st.servicos.find((x) => x.id === Number(sel.value)); if (s) valor.value = valorCampo(s.preco_centavos); };
   sel.addEventListener("change", preencherValor);
+  sel.addEventListener("change", () => carregarEncaixes());
   const erro = el("div", { class: "erro", role: "alert", hidden: true });
   const selProf = seletorProf("n-prof", false);
+  if (selProf) selProf.addEventListener("change", () => carregarEncaixes());
 
   const form = el("form", { class: "form", onsubmit: async (e) => {
     e.preventDefault(); erro.hidden = true;
@@ -386,13 +414,17 @@ function painelNovo() {
     el("div", { class: "dupla" },
       el("div", { class: "campo" }, el("label", { for: "n-hora", text: "Horário" }), hora),
       el("div", { class: "campo" }, el("label", { for: "n-tel", text: "WhatsApp" }), tel)),
+    encaixes,
+    notaEncaixe,
     el("div", { class: "campo" }, el("label", { for: "n-nome", text: "Nome do cliente" }), nome),
     el("label", { class: "opcao" }, jaAtendido, "Já foi atendido (registrar o pagamento)"),
     blocoValor,
     el("p", { class: "nota", text: "Com WhatsApp, o cliente entra no histórico e nos relatórios por cliente. Sem ele, conta só no faturamento." }),
     erro,
     el("button", { class: "btn", type: "submit" }, "Adicionar no dia selecionado"));
-  return el("details", { class: "painel" }, el("summary", {}, "Novo atendimento"), form);
+  const painel = el("details", { class: "painel" }, el("summary", {}, "Novo atendimento"), form);
+  painel.addEventListener("toggle", () => { if (painel.open) carregarEncaixes(); });
+  return painel;
 }
 
 // Seletor de profissional (só existe quando há equipe). Começa no filtro da agenda.
